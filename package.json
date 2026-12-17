@@ -1,0 +1,17 @@
+{
+  "name": "web-shield",
+  "version": "1.6.0",
+  "description": "Independent, universal Node.js 20 + MySQL InnoDB reverse proxy gateway with in-house LRU caching, tiered rate limiting, persistent IP bans, PoW bot protection, WAF probe detection, WebSocket passthrough, verified-crawler/webhook PoW exemptions, per-account strict limits, Cloudflare Turnstile, Docker/Tunnel deployment, and Admin UI.",
+  "type": "module",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "demo": "node demo-upstream.js",
+    "test": "node --test tests/web-shield.test.mjs tests/patches.test.mjs tests/fixes.test.mjs tests/deploy.test.mjs"
+  },
+  "dependencies": {
+    "mysql2": "^3.11.0"
+  }
+}

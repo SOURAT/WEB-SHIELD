@@ -1,0 +1,46 @@
+{
+  "listenPort": 8080,
+  "upstream": { "host": "host.docker.internal", "port": 3000, "timeoutMs": 30000, "maxSockets": 256 },
+  "trustProxy": 1,
+  "trustProxyHeader": "cf-connecting-ip",
+  "maxBodyBytes": 1048576,
+  "maxCacheEntries": 2000,
+  "maxCacheBodyBytes": 524288,
+  "rateLimits": {
+    "default": { "windowMs": 60000, "maxRequests": 120 },
+    "strict": {
+      "windowMs": 900000,
+      "maxRequests": 10,
+      "paths": ["/api/auth", "/api/mail", "/api/contact"],
+      "perAccount": true,
+      "accountFields": ["email", "username", "phone"],
+      "ipMaxRequests": 100,
+      "ipBan": false
+    }
+  },
+  "cacheRoutes": [{ "prefix": "/api/public", "ttlMs": 300000 }],
+  "botProtection": { "enabled": false, "exemptPaths": ["/health", "/api/health"] },
+  "turnstile": {
+    "enabled": true,
+    "routes": [
+      { "path": "/api/auth/register" },
+      { "path": "/api/auth/login" },
+      { "path": "/api/auth/forgot-password" },
+      { "path": "/api/contact" }
+    ],
+    "expectedHostnames": ["example.com", "www.example.com"],
+    "failOpen": false
+  },
+  "cors": { "allowedOrigins": ["https://example.com", "https://www.example.com"], "allowCredentials": false },
+  "websocket": { "enabled": true, "maxPerIp": 20, "maxTotal": 5000, "allowedOrigins": ["https://example.com", "https://www.example.com"] },
+  "waf": { "enabled": true, "strikesBeforeBan": 3 },
+  "admin": {
+    "maxFailures": 5,
+    "windowMs": 900000,
+    "lockoutMs": 900000,
+    "allowedIps": ["127.0.0.1", "172.16.0.0/12"]
+  },
+  "retention": { "eventsDays": 14 },
+  "timeouts": { "keepAliveMs": 65000, "headersMs": 66000, "requestMs": 120000 },
+  "secureCookies": true
+}

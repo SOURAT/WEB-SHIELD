@@ -1,0 +1,57 @@
+{
+  "listenPort": 8080,
+  "upstream": { "host": "host.docker.internal", "port": 3000, "timeoutMs": 30000, "maxSockets": 256 },
+  "trustProxy": 1,
+  "trustProxyHeader": "cf-connecting-ip",
+  "maxBodyBytes": 2097152,
+  "maxCacheEntries": 2000,
+  "maxCacheBodyBytes": 524288,
+  "rateLimits": {
+    "default": { "windowMs": 60000, "maxRequests": 900 },
+    "strict": {
+      "windowMs": 900000,
+      "maxRequests": 15,
+      "paths": ["/api/auth", "/api/contact"],
+      "perAccount": true,
+      "accountFields": ["email", "username"],
+      "ipMaxRequests": 600,
+      "ipBan": false
+    }
+  },
+  "cacheRoutes": [
+    { "prefix": "/api/schedule", "ttlMs": 30000 },
+    { "prefix": "/api/announcements", "ttlMs": 15000 },
+    { "prefix": "/api/leaderboard", "ttlMs": 10000 },
+    { "prefix": "/api/public", "ttlMs": 60000 }
+  ],
+  "botProtection": { "enabled": false, "exemptPaths": ["/health", "/api/health"] },
+  "turnstile": {
+    "enabled": true,
+    "routes": [
+      { "path": "/api/auth/register" },
+      { "path": "/api/auth/login" },
+      { "path": "/api/auth/forgot-password" },
+      { "path": "/api/teams" },
+      { "path": "/api/submissions" },
+      { "path": "/api/contact" }
+    ],
+    "expectedHostnames": ["hackathon.example.com"],
+    "failOpen": false
+  },
+  "cors": { "allowedOrigins": ["https://hackathon.example.com"], "allowCredentials": false },
+  "websocket": { "enabled": true, "maxPerIp": 60, "maxTotal": 5000, "allowedOrigins": ["https://hackathon.example.com"] },
+  "waf": {
+    "enabled": true,
+    "strikesBeforeBan": 20,
+    "bodyExemptPaths": ["/api/submissions", "/api/teams", "/api/announcements", "/api/contact"]
+  },
+  "admin": {
+    "maxFailures": 5,
+    "windowMs": 900000,
+    "lockoutMs": 900000,
+    "allowedIps": ["127.0.0.1", "172.16.0.0/12"]
+  },
+  "retention": { "eventsDays": 14 },
+  "timeouts": { "keepAliveMs": 65000, "headersMs": 66000, "requestMs": 120000 },
+  "secureCookies": true
+}

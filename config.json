@@ -1,0 +1,157 @@
+{
+  "listenPort": 8080,
+  "upstream": {
+    "host": "api",
+    "port": 4000,
+    "timeoutMs": 30000,
+    "maxSockets": 256
+  },
+  "trustProxy": 1,
+  "trustProxyHeader": "cf-connecting-ip",
+  "errorFormat": "envelope",
+  "maxBodyBytes": 131072,
+  "maxCacheEntries": 2000,
+  "maxCacheBodyBytes": 524288,
+  "rateLimits": {
+    "default": {
+      "windowMs": 60000,
+      "maxRequests": 900
+    },
+    "strict": {
+      "windowMs": 900000,
+      "maxRequests": 15,
+      "paths": [
+        "/api/v1/auth/login",
+        "/api/v1/auth/register",
+        "/api/v1/auth/signup",
+        "/api/v1/auth/forgot-password",
+        "/api/v1/auth/reset-password",
+        "/api/v1/auth/resend-otp",
+        "/api/v1/auth/verify-email-otp",
+        "/api/v1/auth/mfa",
+        "/api/v1/auth/admin/2fa",
+        "/api/v1/auth/change-password",
+        "/api/v1/public/inquiries",
+        "/api/v1/user/uploads/sign",
+        "/api/v1/admin/uploads/sign",
+        "/api/v1/superadmin/uploads/sign",
+        "/api/v1/user/payment",
+        "/api/v1/payments/submit"
+      ],
+      "perAccount": true,
+      "accountFields": [
+        "email",
+        "senderEmail",
+        "challengeToken"
+      ],
+      "accountCookies": [
+        "moriarty_sid"
+      ],
+      "noAccount": "ceiling",
+      "ipMaxRequests": 600,
+      "ipBan": false
+    }
+  },
+  "cacheRoutes": [
+    {
+      "prefix": "/api/v1/public/bootstrap",
+      "ttlMs": 30000,
+      "varyOrigin": true
+    },
+    {
+      "prefix": "/api/v1/public/notices",
+      "ttlMs": 15000,
+      "varyOrigin": true
+    },
+    {
+      "prefix": "/api/v1/public/faqs",
+      "ttlMs": 60000,
+      "varyOrigin": true
+    },
+    {
+      "prefix": "/api/v1/public/gallery",
+      "ttlMs": 60000,
+      "varyOrigin": true
+    },
+    {
+      "prefix": "/api/v1/public/terms",
+      "ttlMs": 60000,
+      "varyOrigin": true
+    }
+  ],
+  "botProtection": {
+    "enabled": false,
+    "exemptPaths": [
+      "/api/v1/health"
+    ]
+  },
+  "turnstile": {
+    "enabled": true,
+    "routes": [
+      {
+        "path": "/api/v1/auth/register"
+      },
+      {
+        "path": "/api/v1/auth/signup"
+      },
+      {
+        "path": "/api/v1/auth/login"
+      },
+      {
+        "path": "/api/v1/auth/forgot-password"
+      },
+      {
+        "path": "/api/v1/auth/resend-otp"
+      },
+      {
+        "path": "/api/v1/public/inquiries"
+      }
+    ],
+    "expectedHostnames": [
+      "moriarty.gcettb.in"
+    ],
+    "failOpen": false
+  },
+  "cors": {
+    "allowedOrigins": [
+      "https://moriarty.gcettb.in"
+    ],
+    "allowCredentials": true
+  },
+  "websocket": {
+    "enabled": false
+  },
+  "waf": {
+    "enabled": true,
+    "strikesBeforeBan": 20,
+    "bodyExemptPaths": [
+      "/api/v1/admin",
+      "/api/v1/superadmin",
+      "/api/v1/judge",
+      "/api/v1/user",
+      "/api/v1/teams",
+      "/api/v1/submissions",
+      "/api/v1/payments",
+      "/api/v1/public/inquiries"
+    ]
+  },
+  "admin": {
+    "maxFailures": 5,
+    "windowMs": 900000,
+    "lockoutMs": 900000,
+    "allowedIps": [
+      "127.0.0.1",
+      "172.16.0.0/12",
+      "49.47.152.211"
+    ]
+  },
+  "retention": {
+    "eventsDays": 14
+  },
+  "timeouts": {
+    "keepAliveMs": 65000,
+    "headersMs": 66000,
+    "requestMs": 120000
+  },
+  "secureCookies": true
+}

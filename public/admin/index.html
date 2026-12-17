@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Web-Shield — Security &amp; Cache Dashboard</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --surface-2: #1e293b;
+      --border: #1f2937;
+      --border-strong: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-bg: rgba(56, 189, 248, 0.12);
+      --ok: #34d399;
+      --ok-bg: rgba(52, 211, 153, 0.12);
+      --warn: #fbbf24;
+      --warn-bg: rgba(251, 191, 36, 0.12);
+      --danger: #f87171;
+      --danger-bg: rgba(248, 113, 113, 0.12);
+      --radius: 12px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.45;
+    }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .hidden { display: none !important; }
+
+    /* Login */
+    .login-wrap {
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+    }
+    .login-card {
+      width: min(420px, 100%);
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 16px;
+      padding: 28px;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.45);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.15rem; }
+    .brand-badge {
+      width: 34px; height: 34px; border-radius: 10px;
+      background: var(--accent-bg); border: 1px solid rgba(56,189,248,0.35);
+      display: grid; place-items: center; color: var(--accent); font-weight: 800;
+    }
+    .subtitle { color: var(--muted); font-size: 0.88rem; margin: 8px 0 20px; }
+
+    /* Shell */
+    header {
+      position: sticky; top: 0; z-index: 10;
+      background: rgba(11, 17, 32, 0.88);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .header-inner {
+      max-width: 1180px; margin: 0 auto; padding: 14px 20px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    }
+    .header-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    main { max-width: 1180px; margin: 0 auto; padding: 22px 20px 60px; }
+
+    /* Controls */
+    input, select {
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+      padding: 9px 12px;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      outline: none;
+    }
+    input:focus, select:focus { border-color: var(--accent); }
+    button {
+      background: var(--accent);
+      color: #082f49;
+      border: none;
+      padding: 9px 14px;
+      border-radius: 8px;
+      font-weight: 600;
+      font-size: 0.86rem;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+    button:hover { opacity: 0.9; }
+    button.secondary {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border-strong);
+    }
+    button.danger {
+      background: var(--danger-bg);
+      color: var(--danger);
+      border: 1px solid rgba(248, 113, 113, 0.35);
+    }
+    button.sm { padding: 5px 10px; font-size: 0.8rem; }
+
+    /* Pills & Badges */
+    .pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 3px 9px; border-radius: 999px; font-size: 0.76rem; font-weight: 600;
+    }
+    .pill.ok { background: var(--ok-bg); color: var(--ok); }
+    .pill.warn { background: var(--warn-bg); color: var(--warn); }
+    .pill.danger { background: var(--danger-bg); color: var(--danger); }
+    .pill.accent { background: var(--accent-bg); color: var(--accent); }
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+    }
+    .kpi-label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .kpi-value { font-size: 1.75rem; font-weight: 700; margin: 6px 0 4px; }
+    .kpi-sub { font-size: 0.82rem; color: var(--muted); }
+
+    /* Tabs */
+    .tabs {
+      display: flex; gap: 6px; border-bottom: 1px solid var(--border); margin-bottom: 18px; flex-wrap: wrap;
+    }
+    .tab-btn {
+      background: transparent; color: var(--muted); border: none; border-bottom: 2px solid transparent;
+      border-radius: 0; padding: 10px 14px; font-weight: 600; font-size: 0.9rem;
+    }
+    .tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+    /* Panels & Tables */
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+      margin-bottom: 18px;
+    }
+    .panel-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .panel-title { font-weight: 600; font-size: 1rem; margin: 0; }
+    .form-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
+    th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    tr:last-child td { border-bottom: none; }
+    .empty { text-align: center; color: var(--muted); padding: 26px 12px; }
+    .error-msg { color: var(--danger); font-size: 0.85rem; margin-top: 10px; }
+    pre {
+      background: #090e1a; border: 1px solid var(--border); border-radius: 8px;
+      padding: 14px; overflow-x: auto; font-size: 0.82rem; color: #cbd5e1; margin: 0;
+    }
+    .bar-track { height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; margin-top: 8px; }
+    .bar-fill { height: 100%; background: var(--ok); transition: width 0.25s; }
+  </style>
+</head>
+<body>
+  <div id="loginView" class="login-wrap">
+    <form id="loginForm" class="login-card">
+      <div class="brand">
+        <div class="brand-badge">WS</div>
+        <span>Web-Shield Admin</span>
+      </div>
+      <p class="subtitle">Enter your <code class="mono">SHIELD_ADMIN_KEY</code> to manage IP bans, LRU cache, and security events.</p>
+      <div style="display:flex;flex-direction:column;gap:12px">
+        <input id="adminKeyInput" type="password" placeholder="Admin key (default: dev-admin-key)" autocomplete="current-password" required />
+        <button type="submit">Unlock Dashboard</button>
+      </div>
+      <div id="loginError" class="error-msg hidden"></div>
+    </form>
+  </div>
+
+  <div id="appView" class="hidden">
+    <header>
+      <div class="header-inner">
+        <div class="brand">
+          <div class="brand-badge">WS</div>
+          <span>Web-Shield</span>
+          <span id="storageBadge" class="pill accent">storage</span>
+        </div>
+        <div class="header-actions">
+          <span id="uptimeBadge" class="pill ok">Live</span>
+          <button id="refreshBtn" class="secondary sm">Refresh</button>
+          <button id="logoutBtn" class="secondary sm">Sign Out</button>
+        </div>
+      </div>
+    </header>
+
+    <main>
+      <section class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Total Requests</div>
+          <div id="kpiTotal" class="kpi-value">0</div>
+          <div id="kpiProxied" class="kpi-sub">0 proxied upstream</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Cache Hit Rate</div>
+          <div id="kpiHitRate" class="kpi-value">0%</div>
+          <div id="kpiCacheCounts" class="kpi-sub">0 hits · 0 misses</div>
+          <div class="bar-track"><div id="kpiHitBar" class="bar-fill" style="width:0%"></div></div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Active IP Bans</div>
+          <div id="kpiBans" class="kpi-value">0</div>
+          <div id="kpiIpBlocked" class="kpi-sub">0 blocked requests</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Threats Mitigated</div>
+          <div id="kpiThreats" class="kpi-value">0</div>
+          <div id="kpiThreatBreak" class="kpi-sub">0 rate-limited · 0 WAF · 0 bots</div>
+        </div>
+      </section>
+
+      <nav class="tabs">
+        <button class="tab-btn active" data-tab="blocked">Blocked IPs</button>
+        <button class="tab-btn" data-tab="cache">Cache Inspector</button>
+        <button class="tab-btn" data-tab="events">Security Events</button>
+        <button class="tab-btn" data-tab="config">Config &amp; Purge Hook</button>
+      </nav>
+
+      <!-- Blocked IPs -->
+      <section id="tab-blocked" class="tab-section">
+        <div class="panel">
+          <div class="panel-head"><h2 class="panel-title">Manually Ban IP</h2></div>
+          <form id="banForm" class="form-row">
+            <input id="banIp" placeholder="IP address (e.g. 203.0.113.42)" required />
+            <input id="banReason" placeholder="Reason (e.g. credential_stuffing)" value="manual_ban" />
+            <input id="banMins" type="number" min="1" value="60" style="width:110px" title="Duration in minutes" />
+            <button type="submit">Ban IP (mins)</button>
+          </form>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">Active Blocked IPs</h2>
+            <span id="blockedCount" class="pill danger">0 active</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>IP Address</th><th>Reason</th><th>Strikes</th><th>Expires In</th><th>Action</th></tr></thead>
+              <tbody id="blockedTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Cache Inspector -->
+      <section id="tab-cache" class="tab-section hidden">
+        <div class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">Purge Cache</h2>
+            <button id="purgeAllBtn" class="danger sm">Purge All Entries</button>
+          </div>
+          <form id="purgeForm" class="form-row">
+            <input id="purgePrefix" placeholder="Prefix (e.g. /api/products)" style="min-width:260px" required />
+            <button type="submit">Purge Prefix</button>
+          </form>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">Cached Entries</h2>
+            <span id="cacheMeta" class="pill accent">0 entries</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Cache Key</th><th>Size</th><th>TTL Remaining</th><th>Cached At</th></tr></thead>
+              <tbody id="cacheTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Security Events -->
+      <section id="tab-events" class="tab-section hidden">
+        <div class="panel">
+          <div class="panel-head">
+            <h2 class="panel-title">Recent Security Events</h2>
+            <select id="eventFilter">
+              <option value="all">All Event Types</option>
+              <option value="waf_probe">WAF Probes</option>
+              <option value="rate_limited">Rate Limited</option>
+              <option value="auto_ban">Auto Bans</option>
+              <option value="bot">Bot Checks</option>
+            </select>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Time</th><th>IP</th><th>Type</th><th>Path</th><th>Details</th></tr></thead>
+              <tbody id="eventsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- Config -->
+      <section id="tab-config" class="tab-section hidden">
+        <div class="panel">
+          <div class="panel-head"><h2 class="panel-title">Backend Cache-Purge Snippet (Node.js 20)</h2></div>
+          <pre class="mono">await fetch('http://127.0.0.1:8080/_shield/purge', {
+  method: 'POST',
+  headers: {
+    'Content-Type': 'application/json',
+    'x-shield-admin': process.env.SHIELD_ADMIN_KEY
+  },
+  body: JSON.stringify({ prefix: '/api/products' })
+});</pre>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h2 class="panel-title">Active Gateway Config</h2></div>
+          <pre id="configJson" class="mono">{}</pre>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script>
+    const state = {
+      key: sessionStorage.getItem('shield_admin_key') || '',
+      events: [],
+      timer: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    async function api(path, opts = {}) {
+      const res = await fetch(path, {
+        ...opts,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Shield-Admin': state.key,
+          ...(opts.headers || {}),
+        },
+      });
+      if (res.status === 401) throw new Error('UNAUTHORIZED');
+      return res.json();
+    }
+
+    function fmtMs(ms) {
+      const s = Math.max(0, Math.floor(ms / 1000));
+      if (s < 60) return `${s}s`;
+      const m = Math.floor(s / 60);
+      if (m < 60) return `${m}m ${s % 60}s`;
+      const h = Math.floor(m / 60);
+      return `${h}h ${m % 60}m`;
+    }
+
+    function fmtBytes(b) {
+      if (b < 1024) return `${b} B`;
+      return `${(b / 1024).toFixed(1)} KB`;
+    }
+
+    function esc(str) {
+      return String(str ?? '').replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+
+    async function refreshAll() {
+      try {
+        const [stats, blocked, cache, eventsRes, cfg] = await Promise.all([
+          api('/_shield/api/stats'),
+          api('/_shield/api/blocked'),
+          api('/_shield/api/cache'),
+          api('/_shield/api/events?limit=100'),
+          api('/_shield/api/config'),
+        ]);
+
+        $('storageBadge').textContent = `storage: ${stats.storageMode}`;
+        $('uptimeBadge').textContent = `Uptime ${fmtMs(stats.uptimeSec * 1000)}`;
+        $('kpiTotal').textContent = stats.requests.total;
+        $('kpiProxied').textContent = `${stats.requests.proxied} proxied upstream`;
+        $('kpiHitRate').textContent = `${stats.cache.hitRate}%`;
+        $('kpiCacheCounts').textContent = `${stats.cache.hits} hits · ${stats.cache.misses} misses`;
+        $('kpiHitBar').style.width = `${Math.min(100, stats.cache.hitRate)}%`;
+        $('kpiBans').textContent = stats.activeBans;
+        $('kpiIpBlocked').textContent = `${stats.requests.ipBlocked} blocked requests`;
+        const threats = stats.requests.rateLimited + stats.requests.wafBlocked + stats.requests.botChallenged;
+        $('kpiThreats').textContent = threats;
+        $('kpiThreatBreak').textContent = `${stats.requests.rateLimited} rate-limited · ${stats.requests.wafBlocked} WAF · ${stats.requests.botChallenged} bots`;
+
+        // Blocked IPs
+        $('blockedCount').textContent = `${blocked.items.length} active`;
+        $('blockedTableBody').innerHTML = blocked.items.length
+          ? blocked.items.map((b) => `
+              <tr>
+                <td class="mono">${esc(b.ip)}</td>
+                <td><span class="pill warn">${esc(b.reason)}</span></td>
+                <td>${b.strikes}</td>
+                <td class="mono">${fmtMs(b.remainingMs)}</td>
+                <td><button class="secondary sm unban-btn" data-ip="${esc(b.ip)}">Unban</button></td>
+              </tr>`).join('')
+          : '<tr><td colspan="5" class="empty">No blocked IPs right now.</td></tr>';
+
+        // Cache
+        $('cacheMeta').textContent = `${cache.stats.entries} / ${cache.stats.maxEntries} entries · ${fmtBytes(cache.stats.totalBytes)}`;
+        $('cacheTableBody').innerHTML = cache.entries.length
+          ? cache.entries.map((e) => `
+              <tr>
+                <td class="mono">${esc(e.key)}</td>
+                <td class="mono">${fmtBytes(e.sizeBytes)}</td>
+                <td class="mono">${fmtMs(e.ttlRemainingMs)}</td>
+                <td class="mono">${esc(e.createdAt.replace('T', ' ').slice(0, 19))}</td>
+              </tr>`).join('')
+          : '<tr><td colspan="4" class="empty">Cache is currently empty.</td></tr>';
+
+        // Events
+        state.events = eventsRes.events || [];
+        renderEvents();
+
+        // Config
+        $('configJson').textContent = JSON.stringify(cfg.config, null, 2);
+      } catch (err) {
+        if (err.message === 'UNAUTHORIZED') signOut('Session expired or invalid admin key.');
+      }
+    }
+
+    function renderEvents() {
+      const filter = $('eventFilter').value;
+      const rows = state.events.filter((ev) => filter === 'all' || ev.eventType.includes(filter));
+      $('eventsTableBody').innerHTML = rows.length
+        ? rows.map((ev) => {
+            const cls = ev.eventType.includes('ban') || ev.eventType.includes('waf') ? 'danger' : 'warn';
+            return `<tr>
+              <td class="mono">${esc(ev.createdAt.replace('T', ' ').slice(0, 19))}</td>
+              <td class="mono">${esc(ev.ip)}</td>
+              <td><span class="pill ${cls}">${esc(ev.eventType)}</span></td>
+              <td class="mono">${esc(ev.path)}</td>
+              <td>${esc(ev.details || '-')}</td>
+            </tr>`;
+          }).join('')
+        : '<tr><td colspan="5" class="empty">No security events recorded yet.</td></tr>';
+    }
+
+    $('blockedTableBody').addEventListener('click', async (e) => {
+      const btn = e.target.closest('.unban-btn');
+      if (!btn) return;
+      const ip = btn.getAttribute('data-ip');
+      if (!ip) return;
+      await api(`/_shield/api/blocked/${encodeURIComponent(ip)}`, { method: 'DELETE' });
+      refreshAll();
+    });
+
+    function signIn(key) {
+      state.key = key;
+      sessionStorage.setItem('shield_admin_key', key);
+      $('loginView').classList.add('hidden');
+      $('appView').classList.remove('hidden');
+      refreshAll();
+      clearInterval(state.timer);
+      state.timer = setInterval(refreshAll, 5000);
+    }
+
+    function signOut(msg = '') {
+      clearInterval(state.timer);
+      state.key = '';
+      sessionStorage.removeItem('shield_admin_key');
+      $('appView').classList.add('hidden');
+      $('loginView').classList.remove('hidden');
+      if (msg) {
+        $('loginError').textContent = msg;
+        $('loginError').classList.remove('hidden');
+      }
+    }
+
+    $('loginForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      $('loginError').classList.add('hidden');
+      const key = $('adminKeyInput').value.trim();
+      state.key = key;
+      try {
+        await api('/_shield/api/stats');
+        signIn(key);
+      } catch {
+        state.key = '';
+        $('loginError').textContent = 'Invalid admin key. Check SHIELD_ADMIN_KEY.';
+        $('loginError').classList.remove('hidden');
+      }
+    });
+
+    $('logoutBtn').addEventListener('click', () => signOut());
+    $('refreshBtn').addEventListener('click', refreshAll);
+    $('eventFilter').addEventListener('change', renderEvents);
+
+    $('banForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await api('/_shield/api/blocked', {
+        method: 'POST',
+        body: JSON.stringify({
+          ip: $('banIp').value.trim(),
+          reason: $('banReason').value.trim() || 'manual_ban',
+          durationMinutes: Number($('banMins').value || 60),
+        }),
+      });
+      $('banIp').value = '';
+      refreshAll();
+    });
+
+    $('purgeForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      await api('/_shield/api/cache/purge', {
+        method: 'POST',
+        body: JSON.stringify({ prefix: $('purgePrefix').value.trim() }),
+      });
+      $('purgePrefix').value = '';
+      refreshAll();
+    });
+
+    $('purgeAllBtn').addEventListener('click', async () => {
+      await api('/_shield/api/cache/purge', { method: 'POST', body: JSON.stringify({ all: true }) });
+      refreshAll();
+    });
+
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+        document.querySelectorAll('.tab-section').forEach((s) => s.classList.add('hidden'));
+        btn.classList.add('active');
+        $(`tab-${btn.dataset.tab}`).classList.remove('hidden');
+      });
+    });
+
+    if (state.key) signIn(state.key);
+  </script>
+</body>
+</html>
