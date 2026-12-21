@@ -1,99 +1,107 @@
-# Web-Shield v2.2.0
+&lt;div align=&quot;center&quot;&gt;
 
-An independent, self-hosted **reverse proxy, WAF, bot-defense, and edge gateway** written in pure Node.js (ESM) with minimal dependencies. Drop it in front of any web application or API (Node.js, Next.js, Python, Go, PHP, Ruby, Java, or Docker services) to get edge security, multi-upstream routing, TLS termination, caching, rate limiting, and live observability without vendor lock-in.
+# 🛡️ Web-Shield
+
+### Independent, Self-Hosted Reverse Proxy, WAF, Bot-Defense & Edge Gateway
+
+[Version](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FSOURAT%2FWEB-SHIELD%2Freleases)
+[Web-Shield CI](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FSOURAT%2FWEB-SHIELD%2Factions%2Fworkflows%2Fci.yml)
+[Node.js](https://www.google.com/search?q=https%3A%2F%2Fnodejs.org%2F)
+[Databases](https://www.google.com/search?q=docs%2FIMPLEMENTATION_GUIDE.md%232-choose-your-storage-mode)
+[](#key-capabilities)
+
+*Drop Web-Shield in front of any web app or API — Node.js, Next.js, Python, Go, PHP, Ruby, Java, or Docker — for edge security, multi-upstream routing, auto-HTTPS, caching, rate limiting, and live observability with zero vendor lock-in.*
+
+[Quick Start](#-quick-start-2-minutes) ·
+[Attacks Prevented](#-attacks-web-shield-prevents) ·
+[Capabilities](#-key-capabilities) ·
+[Databases](#-supported-databases) ·
+[Implementation Guide](https://www.google.com/search?q=docs%2FIMPLEMENTATION_GUIDE.md)
+
+&lt;/div&gt;
 
 ---
 
-## Request Pipeline
+## 🔄 Request Pipeline
 
+```mermaid
+flowchart TD
+    C["🌐 Client (HTTP/1.1 · HTTP/2 · WebSocket · SSE)"] --> L4["🧱 L4 Socket Guard<br/>Per-IP TCP cap + Linux nftables"]
+    L4 --> TLS["🔒 TLS & HTTP/2 Termination<br/>Auto-HTTPS (ACME v2) · Hot Cert Reload · 308 Redirect"]
+    TLS --> RL["🚦 IP Banlist & Rate Limiter<br/>Tiered IP + Per-Account Limits · RAM or Redis/Valkey"]
+    RL --> WAF["🛡️ Layered WAF Engine<br/>SQLi · XSS · Traversal · Cmd Injection · Log4Shell (Block / Audit)"]
+    WAF --> BOT["🤖 Bot Protection<br/>SHA-256 PoW · Cloudflare Turnstile · Verified Crawlers"]
+    BOT --> RT["🧭 Route & CORS Engine<br/>Multi-Host/Path · Canary Weights · Failover · CORS Preflight"]
+    RT --> CACHE["⚡ Cache & Streaming<br/>Gzip/Brotli · ETag 304 · Singleflight · O(1)-RAM SSE/Uploads"]
+    CACHE --> UP["🖥️ Upstream Pool<br/>HTTP/1.1 · HTTPS · HTTP/2 (h2/h2c) · WebSocket + /health Checks"]
 ```
-Client (HTTP/1.1, HTTP/2, WebSocket, SSE)
-  │
-  ▼
-[L4 Socket Guard] ──► Per-IP concurrent TCP connection cap + optional Linux nftables
-  │
-  ▼
-[TLS / HTTP-2 Termination] ──► Standalone TLS, cert hot-reload, HTTP→HTTPS 308, ACME HTTP-01
-  │
-  ▼
-[IP Banlist & Rate Limiter] ──► Tiered IP + per-account limits (local RAM or Redis/Valkey)
-  │
-  ▼
-[WAF Engine] ──► SQLi, XSS, path traversal, Log4Shell, header & body inspection (block or audit)
-  │
-  ▼
-[Bot Protection] ──► SHA-256 Proof-of-Work challenge or Cloudflare Turnstile + signed cookies
-  │
-  ▼
-[Route & CORS Engine] ──► Host/path routing, centralized CORS preflight, weighted canary, failover
-  │
-  ▼
-[Cache & Streaming] ──► Gzip/Brotli + ETag/304 LRU cache, or O(1)-RAM SSE/upload pass-through
-  │
-  ▼
-Upstream Pool (HTTP/1.1, HTTPS, HTTP/2 h2/h2c, WebSocket) + Active /health Checks
-```
 
 ---
 
-## Key Capabilities
+## ⚔️ Attacks Web-Shield Prevents
 
-### Routing, Protocols & Edge Delivery
-- **Multi-project & multi-upstream routing**: Route by `host` (exact or wildcard `*.example.com`) and `pathPrefix`, with optional `stripPrefix`, weighted canary traffic splitting, and automatic failover across backup upstreams.
-- **Standalone TLS + Auto-HTTPS (ACME v2)**: Native `http2.createSecureServer({ allowHTTP1: true })` termination, automatic HTTP→HTTPS `308` redirector, zero-downtime certificate hot-reload (`setSecureContext`), and a built-in zero-dependency **RFC 8555 ACME v2 HTTP-01** client (Let's Encrypt / ZeroSSL / Pebble).
-- **Modern upstream protocols**: Proxy to HTTP/1.1, HTTPS, and HTTP/2 (`h2` / `h2c`) backends, plus bidirectional **WebSocket** upgrades and **O(1)-RAM streaming pass-through** for SSE (`text/event-stream`), LLM token streams, and large file uploads/downloads.
-- **Centralized CORS**: Route-level `OPTIONS` preflight handling and origin allowlists so individual microservices do not need to duplicate CORS logic.
-- **Compression & caching**: Bounded LRU response cache with `gzip`/`br` negotiation and weak `ETag` `304 Not Modified` validation.
+| Category | Threats Mitigated |
+| :--- | :--- |
+| **Injection & WAF (L7)** | SQL Injection (including URL-encoded & comment-evaded), XSS, Path Traversal (`../`, raw & double-encoded), Command Injection, Log4Shell / JNDI (headers & bodies), `.env` / `.git` scanner probes |
+| **Brute Force & Abuse** | Credential stuffing & login/OTP brute force (per-account limits that follow attackers across IPs without banning shared Wi-Fi), API scraping, cache stampedes (singleflight coalescing), form spam, escalating persistent bans (`15m → 1h → 24h`) |
+| **Bots & Impersonation** | Headless scrapers & bot floods (SHA-256 PoW or Turnstile + IP-bound signed cookies), fake Googlebot/Bingbot UAs (forward-confirmed reverse DNS), `X-Forwarded-For` IP spoofing |
+| **Bypass & Cache Attacks** | Oversized/uninspectable/BOM-padded payload bypasses, web cache poisoning & private-data leaks (`Set-Cookie`/`private`/`Authorization` isolation), Cross-Site WebSocket Hijacking (CSWSH), Admin API brute force |
+| **Connection & Browser** | Per-IP TCP connection exhaustion (`maxConnectionsPerIp`), kernel SYN/conn-rate floods (`deploy/nftables.web-shield.conf`), clickjacking, MIME-sniffing, and HTTP downgrade attacks |
 
-### Security & Abuse Protection
-- **Layered WAF**: Inspects URLs, query parameters, request headers, and bodies for SQLi, XSS, path traversal, command injection, and Log4Shell/JNDI patterns. Supports global or per-route **audit (dry-run) mode** and per-route rule overrides (`disabledRules`, `extraRules`).
-- **Tiered & distributed rate limiting**: Fixed-window IP limits plus per-account strict-tier limits (for login/OTP/password-reset endpoints). Works standalone in memory or horizontally across replicas via built-in zero-dependency **Redis / Valkey / Dragonfly** RESP2 counters.
-- **Persistent IP banlist & auto-ban**: Strike-based automatic banning with TTLs, CIDR/IP management, and instant cross-node ban sync over Redis Pub/Sub.
-- **Bot protection**: Built-in browser **SHA-256 Proof-of-Work** interstitial or **Cloudflare Turnstile**, backed by HMAC-signed clearance cookies.
-- **L4 TCP socket guard + `nftables`**: In-process `maxConnectionsPerIp` TCP limit plus a companion Linux `deploy/nftables.web-shield.conf` template for kernel-level SYN/conn-rate defense.
-- **Non-clobbering security headers**: Injects `HSTS`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, and `CSP` without overwriting headers intentionally set by your backend.
-
-### Operations, Storage & Observability
-- **Multi-database persistence**: Runs on **MySQL / MariaDB**, **PostgreSQL** (Supabase, Neon, RDS, CockroachDB), **SQLite** (zero-ops file DB with `better-sqlite3` or built-in `sql.js` WASM fallback), or **in-memory** mode for local testing.
-- **Hot config reload**: Edit `config.json` and send `SIGHUP` or `POST /_shield/api/reload` — strictly validated before swapping so a bad edit never crashes the live gateway.
-- **Scoped Admin API & React Dashboard (`/_shield/ui`)**: Separate `admin` (read/write) and `readonly` operator keys, actor audit logging, live traffic metrics, ban/unban controls, cache purge, and an **Upstreams** health monitor (`GET /_shield/api/upstreams`).
-- **Alert webhooks & Prometheus**: Push ban, WAF spike, and upstream-down alerts to **Discord, Slack, or custom JSON webhooks** (`modules/alerts.js`), and scrape `/_shield/metrics` with Prometheus/Grafana.
+> **Scope note:** Web-Shield stops L7 attacks, bot floods, and moderate L4 connection floods on its own. Massive multi-Gbps volumetric L3/L4 DDoS floods that saturate your server's network pipe still require upstream network scrubbing (e.g., Cloudflare or your host's DDoS shield).
 
 ---
 
-## Supported Databases
+## ✨ Key Capabilities
 
-| Mode (`SHIELD_STORAGE`) | Engines | Schema File | Best For |
-| --- | --- | --- | --- |
-| `mysql` | MySQL 8+, MariaDB 10+, PlanetScale, TiDB, AWS RDS | `schema.sql` | Existing MySQL/MariaDB stacks & multi-node clusters |
-| `postgres` | PostgreSQL 14+, Supabase, Neon, CockroachDB, RDS | `schema.postgres.sql` | Postgres-native stacks & managed cloud DBs |
-| `sqlite` | Embedded SQLite 3 (`better-sqlite3` or `sql.js` WASM) | `schema.sqlite.sql` | Single-VPS deployments & zero-ops self-hosting |
-| `memory` | Process RAM (ephemeral) | None | Local development, CI, and quick demos |
+### 🌐 Routing, Protocols & Edge Delivery
+- **Multi-Project & Multi-Upstream Routing** — Route by `host` (exact or `*.example.com`) and `pathPrefix`, with `stripPrefix`, weighted canary rollouts, passive/active `/health` checks, and automatic failover.
+- **Standalone TLS + Auto-HTTPS (ACME v2)** — Native HTTP/2 (`allowHTTP1: true`) termination, HTTP→HTTPS `308` redirector, zero-downtime certificate hot-reload, and a built-in zero-dependency **RFC 8555 ACME v2 HTTP-01** client (Let's Encrypt / ZeroSSL).
+- **Modern Upstream Protocols** — Proxies HTTP/1.1, HTTPS, HTTP/2 (`h2` / `h2c`), bidirectional **WebSockets**, and **O(1)-RAM streaming pass-through** for SSE (`text/event-stream`), AI token streams, and large file uploads.
+- **Centralized CORS & Smart Caching** — Route-level `OPTIONS` preflight handling plus a bounded LRU cache with `gzip`/`br` negotiation, weak `ETag` `304` validation, and singleflight stampede protection.
 
-> Note: Web-Shield's database is completely independent of your application's database. Your app can use MongoDB, DynamoDB, Firebase, Postgres, or anything else while Web-Shield stores its bans, metrics, and audit logs in SQLite, MySQL, or Postgres.
+### 🔒 Security & Operations
+- **Safe WAF Rollout** — Global or per-route **audit (dry-run) mode** plus per-route `disabledRules` / `extraRules` overrides so you can tune before enforcing.
+- **Horizontal Scaling via Redis / Valkey** — Point replicas to `SHIELD_REDIS_URL` for shared atomic rate-limit counters and real-time ban/cache-flush Pub/Sub sync (zero external Redis npm package required).
+- **Zero-Downtime Hot Reload** — Edit `config.json` and send `SIGHUP` or `POST /_shield/api/reload`; `configValidator.js` rejects broken configs before touching live traffic.
+- **Built-In Admin Dashboard & Observability** — Pre-built React dashboard at `/_shield/ui` with scoped `admin` / `readonly` keys, live **Upstreams** health panel, Discord/Slack/JSON alert webhooks, Prometheus `/_shield/metrics`, and an import-ready **Grafana dashboard** (`deploy/grafana-dashboard.json`).
 
 ---
 
-## Quick Start (2 Minutes Locally)
+## 🗄️ Supported Databases
+
+Web-Shield's database is completely independent of your application's database.
+
+| Mode (`SHIELD_STORAGE`) | Supported Engines | Schema | Best For |
+| :---: | :--- | :---: | :--- |
+| `sqlite` | Embedded SQLite 3 (`better-sqlite3` or built-in `sql.js` WASM) | `schema.sqlite.sql` | Single-VPS & zero-ops self-hosting |
+| `postgres` | PostgreSQL 14+, Supabase, Neon, CockroachDB, AWS RDS | `schema.postgres.sql` | Postgres stacks & managed cloud DBs |
+| `mysql` | MySQL 8+, MariaDB 10+, PlanetScale, TiDB, AWS RDS | `schema.sql` | MySQL/MariaDB stacks & clusters |
+| `memory` | Process RAM (ephemeral) | — | Local development, demos, and CI |
+
+---
+
+## ⚡ Quick Start (2 Minutes)
 
 ```bash
 # 1. Install dependencies (Node.js >= 18)
 npm install
 
-# 2. Start the included demo upstream on :3000 (in terminal 1)
+# 2. Start the included demo backend on :3000 (Terminal 1)
 npm run demo
 
-# 3. Start Web-Shield in zero-config SQLite or memory mode (in terminal 2)
+# 3. Start Web-Shield in zero-config mode (Terminal 2)
 SHIELD_STORAGE=memory \
 SHIELD_SECRET=dev-secret-change-me-1234567890 \
 SHIELD_ADMIN_KEY=dev-admin-key-change-me-1234567890 \
 npm start
 ```
 
-Open:
-- **Proxied app**: `http://127.0.0.1:8080/`
-- **Admin Dashboard**: `http://127.0.0.1:8080/_shield/ui` (enter `SHIELD_ADMIN_KEY`)
-- **Prometheus Metrics**: `http://127.0.0.1:8080/_shield/metrics` (header `X-Shield-Admin`)
+| Endpoint | URL |
+| :--- | :--- |
+| **Proxied Application** | `http://127.0.0.1:8080/` |
+| **Admin Dashboard** | `http://127.0.0.1:8080/_shield/ui` *(sign in with `SHIELD_ADMIN_KEY`)* |
+| **Prometheus Metrics** | `http://127.0.0.1:8080/_shield/metrics` *(header: `X-Shield-Admin`)* |
 
 ### Run the Test Suite
 
@@ -103,34 +111,41 @@ npm test
 
 ---
 
-## Documentation
+## 📊 Monitoring & CI Included
 
-- **[Implementation Guide (`docs/IMPLEMENTATION_GUIDE.md`)](docs/IMPLEMENTATION_GUIDE.md)** — Step-by-step guide to placing Web-Shield in front of any website or API (Node/Next.js, Python, Go, PHP, Docker), choosing a database, enabling Auto-HTTPS (ACME) vs Cloudflare, rolling out WAF via audit mode, Redis clustering, alerts, and `nftables`.
-- **[Docker & Cloudflare Tunnel Deployment (`docs/DEPLOY.md`)](docs/DEPLOY.md)** — Production deployment with Docker Compose and Cloudflare Tunnel.
-- **[Technical Decisions (`docs/TECHNICAL_DECISIONS.md`)](docs/TECHNICAL_DECISIONS.md)** — Architecture and security rationale behind the gateway design.
-- **Example configs**: `config.json`, `config.api.example.json`, `config.event.example.json`, `config.moriarty.example.json`, `.env.example`, and `deploy/nftables.web-shield.conf`.
+- **Grafana Dashboard**: Import `deploy/grafana-dashboard.json` (**Dashboards → Import**) for instant panels covering RPS, blocks by security layer, WAF audits, cache hit ratio, active bans, open WebSockets, upstream errors, and RSS memory.
+- **Prometheus Scrape Config**: Ready-to-use `deploy/prometheus.yml` pre-wired to `/_shield/metrics` with `X-Shield-Admin`.
+- **GitHub Actions CI**: `.github/workflows/ci.yml` automatically runs `npm test` across Node `18 / 20 / 22`, builds the Admin UI, and executes real multi-database E2E tests against live **MariaDB 10.11**, **PostgreSQL 15**, and **SQLite 3**.
 
 ---
 
-## Project Structure
+## 📚 Documentation
 
-```
-server.js                 # Core HTTP/HTTPS/HTTP2/WS gateway & Admin API
+- 📘 **[Implementation Guide](https://www.google.com/search?q=docs%2FIMPLEMENTATION_GUIDE.md)** — Step-by-step guide to placing Web-Shield in front of any stack (Node/Next.js, Python, Go, PHP, Docker), choosing a database, Auto-HTTPS (ACME) vs Cloudflare, WAF audit-to-block rollout, Redis clustering, alerts, Grafana, and `nftables`.
+- 🐳 **[Docker \& Cloudflare Tunnel Guide](https://www.google.com/search?q=docs%2FDEPLOY.md)** — Production deployment with Docker Compose and Cloudflare Tunnel.
+- 🧠 **[Technical Decisions](https://www.google.com/search?q=docs%2FTECHNICAL_DECISIONS.md)** — Architecture and security rationale behind Web-Shield.
+
+---
+
+## 🗂️ Project Structure
+
+```text
+server.js                     # Core HTTP/HTTPS/HTTP2/WS gateway & Admin API
 modules/
-  acmeClient.js           # Zero-dependency RFC 8555 ACME v2 HTTP-01 auto-TLS client
-  alerts.js               # Discord / Slack / JSON webhook alerting with cooldowns
-  botProtection.js        # SHA-256 PoW challenge, Turnstile, signed clearance cookies
-  cache.js                # Bounded LRU response cache with gzip/br & ETag/304
-  clusterBus.js           # Redis/Valkey RESP2 Pub/Sub sync across gateway nodes
-  configValidator.js      # Strict schema validation for startup & hot reload
-  metricsExport.js        # Prometheus text exposition (/ _shield/metrics)
-  rateLimiter.js          # Tiered IP + per-account rate limiting
-  rateStore.js            # Local RAM & distributed Redis/Valkey RESP2 rate counters
-  router.js               # Multi-host/path routing, canary weights, failover, health checks
-  storage.js              # MySQL, PostgreSQL, SQLite (native + WASM), and Memory adapters
-  waf.js                  # Layered WAF rules, audit mode, per-route overrides
-admin-ui/                 # React + Vite Admin Dashboard (built into admin-ui/dist)
-deploy/                   # Grafana dashboard JSON, Prometheus scrape config, Linux nftables
-.github/workflows/ci.yml  # GitHub Actions CI (Node 18/20/22 tests, UI build, MariaDB+PG+SQLite E2E)
-tests/                    # 84 automated tests + multi-DB CI smoke suite
+  acmeClient.js               # Zero-dependency RFC 8555 ACME v2 HTTP-01 auto-TLS client
+  alerts.js                   # Discord / Slack / JSON webhook alerting with cooldowns
+  botProtection.js            # SHA-256 PoW challenge, Turnstile, signed clearance cookies
+  cache.js                    # Bounded LRU response cache with gzip/br & ETag/304
+  clusterBus.js               # Redis/Valkey RESP2 Pub/Sub sync across gateway nodes
+  configValidator.js          # Strict schema validation for startup & hot reload
+  metricsExport.js            # Prometheus text exposition (/_shield/metrics)
+  rateLimiter.js              # Tiered IP + per-account rate limiting
+  rateStore.js                # Local RAM & distributed Redis/Valkey RESP2 rate counters
+  router.js                   # Multi-host/path routing, canary weights, failover, health checks
+  storage.js                  # MySQL, PostgreSQL, SQLite (native + WASM), and Memory adapters
+  waf.js                      # Layered WAF rules, audit mode, per-route overrides
+admin-ui/                     # React + Vite Admin Dashboard (pre-built in admin-ui/dist)
+deploy/                       # Grafana dashboard JSON, Prometheus scrape config, Linux nftables
+.github/workflows/ci.yml      # GitHub Actions CI (Node 18/20/22, UI build, MariaDB+PG+SQLite E2E)
+tests/                        # 84 automated tests + multi-DB CI smoke suite
 ```
