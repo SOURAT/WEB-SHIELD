@@ -17,7 +17,10 @@
 const DEFAULT_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
 const MAX_TOKEN_LEN = 2048;
 
-function routeMatches(pathname, prefix) {
+// Case-insensitive: many backends (Express by default) route /Auth/Login and /auth/login to the same handler.
+function routeMatches(rawPathname, rawPrefix) {
+  const pathname = rawPathname.toLowerCase();
+  const prefix = rawPrefix.toLowerCase();
   if (prefix.endsWith('/')) return pathname.startsWith(prefix) || pathname === prefix.slice(0, -1);
   return pathname === prefix || pathname.startsWith(`${prefix}/`);
 }

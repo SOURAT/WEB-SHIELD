@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node server.js",
     "demo": "node demo-upstream.js",
-    "test": "node --test tests/web-shield.test.mjs tests/patches.test.mjs tests/fixes.test.mjs tests/deploy.test.mjs"
+    "test": "node --test tests/web-shield.test.mjs tests/patches.test.mjs tests/fixes.test.mjs tests/deploy.test.mjs tests/bypass.test.mjs"
   },
   "dependencies": {
     "mysql2": "^3.11.0"

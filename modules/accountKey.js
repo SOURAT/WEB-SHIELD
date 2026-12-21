@@ -22,7 +22,6 @@ export const DEFAULT_ACCOUNT_FIELDS = [
   'account',
 ];
 
-const MAX_PARSE_BYTES = 32_768;
 const MAX_VALUE_LEN = 254;
 
 function normalise(value) {
@@ -36,28 +35,20 @@ function hashAccount(v) {
   return crypto.createHash('sha256').update(`acct:${v}`).digest('hex').slice(0, 32);
 }
 
-function findField(obj, wanted, depth = 0) {
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
-  const lowerMap = new Map();
-  for (const key of Object.keys(obj)) lowerMap.set(key.toLowerCase(), key);
-
-  for (const field of wanted) {
-    const realKey = lowerMap.get(field);
-    if (realKey === undefined) continue;
-    const norm = normalise(obj[realKey]);
-    if (norm) return norm;
-  }
-  if (depth === 0) {
-    // One level of nesting covers common shapes such as { user: { email } } or { data: { email } }.
-    for (const key of Object.keys(obj)) {
-      const child = obj[key];
-      if (child && typeof child === 'object' && !Array.isArray(child)) {
-        const found = findField(child, wanted, 1);
-        if (found) return found;
+// Every value of every account field, not just the first match. Otherwise a decoy (`Email` next to
+// `email`, or an extra `email` next to `challengeToken`) would move the request into a fresh bucket.
+function collectFields(obj, wanted, out, depth = 0) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+  for (const [key, value] of Object.entries(obj)) {
+    if (wanted.includes(key.toLowerCase())) {
+      for (const item of Array.isArray(value) ? value : [value]) {
+        const norm = normalise(item);
+        if (norm) out.add(norm);
       }
     }
+    // One level of nesting covers common shapes such as { user: { email } } or { data: { email } }.
+    if (depth === 0) collectFields(value, wanted, out, 1);
   }
-  return null;
 }
 
 function basicAuthUser(req) {
@@ -86,27 +77,32 @@ function cookieValue(req, names) {
   return null;
 }
 
-// Returns a 32-char hex key, or null when the request carries no recognisable account identifier.
-// Order: body field (email/username/...) -> HTTP Basic user -> session cookie (hashed; `cookies` = names to use).
+// Returns the 32-char hex keys this request must be counted against (empty when it names no account).
+// Order: body fields (email/username/...) -> HTTP Basic user -> session cookie (hashed; `cookies` = names to use).
 // A cookie key is client-controlled (a caller can vary it), so it limits one session, never "all attempts from an
 // attacker"; the per-IP ceiling still bounds the total.
-export function extractAccountKey(req, bodyBuf, fields = DEFAULT_ACCOUNT_FIELDS, cookies = []) {
+export function extractAccountKeys(req, bodyBuf, fields = DEFAULT_ACCOUNT_FIELDS, cookies = []) {
   const wanted = (Array.isArray(fields) && fields.length ? fields : DEFAULT_ACCOUNT_FIELDS).map((f) =>
     String(f).toLowerCase()
   );
 
-  if (bodyBuf && bodyBuf.length > 0 && bodyBuf.length <= MAX_PARSE_BYTES) {
-    const payload = parseFormPayload(req, bodyBuf);
-    const fromBody = findField(payload, wanted);
-    if (fromBody) return hashAccount(fromBody);
+  if (bodyBuf && bodyBuf.length > 0) {
+    const found = new Set();
+    collectFields(parseFormPayload(req, bodyBuf), wanted, found);
+    if (found.size) return [...found].map(hashAccount);
   }
 
   const fromBasic = basicAuthUser(req);
-  if (fromBasic) return hashAccount(fromBasic);
+  if (fromBasic) return [hashAccount(fromBasic)];
 
   if (Array.isArray(cookies) && cookies.length) {
     const fromCookie = cookieValue(req, cookies.map(String));
-    if (fromCookie) return hashAccount(`cookie:${fromCookie}`);
+    if (fromCookie) return [hashAccount(`cookie:${fromCookie}`)];
   }
-  return null;
+  return [];
+}
+
+// First key only, or null.
+export function extractAccountKey(req, bodyBuf, fields, cookies) {
+  return extractAccountKeys(req, bodyBuf, fields, cookies)[0] ?? null;
 }

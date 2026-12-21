@@ -86,7 +86,7 @@ web-shield/
 ├── config.moriarty.example.json # Template for Moriarty integration
 ├── .env.example                 # Environment variable template (never commit .env!)
 └── docs/
-    ├── SENIOR_DEPLOY_GUIDE.md   # Step-by-step VPS + Hostinger deployment handover
+    ├── senior_deploy_guide.md   # Step-by-step VPS + Hostinger deployment handover
     ├── DEPLOY.md                # General Cloudflare Tunnel + Docker guide
     ├── MORIARTY_INTEGRATION.md  # Moriarty-specific route & config notes
     └── LAUNCH_STATUS.md         # Build status & test checklist
@@ -99,7 +99,7 @@ web-shield/
    npm install
    npm test
    ```
-   All `56/56` automated tests should pass.
+   All `62/62` automated tests should pass.
 
 2. **Initialize MySQL (local testing):**
    Run `schema.sql` against your local MySQL 8 instance (PowerShell example):
@@ -119,13 +119,13 @@ web-shield/
 
 ## Production Deployment
 
-Full step-by-step instructions for deploying **Web-Shield + Moriarty Backend + MySQL 8.4 + Cloudflare Tunnel** on a Linux VPS and rebuilding the **Hostinger** frontend are in [docs/SENIOR\_DEPLOY\_GUIDE.md](https://www.google.com/search?q=docs%2FSENIOR_DEPLOY_GUIDE.md).
+Full step-by-step instructions for deploying **Web-Shield + Moriarty Backend + MySQL 8.4 + Cloudflare Tunnel** on a Linux VPS and rebuilding the **Hostinger** frontend are in [docs/senior_deploy_guide.md](docs/senior_deploy_guide.md).
 
 ## Security Notes
 
 - **Never commit `.env` files**—use `.gitignore` to exclude `.env`, `.env.*` (except `.env.example`), and `node_modules/`.
 - **Admin UI Lockdown:** `/_shield/ui`, `/_shield/api/*`, and `/_shield/purge` return `404` to any IP not listed in `admin.allowedIps`.
-- **Database Isolation:** Web-Shield uses its own `web_shield` database and least-privilege `shield_app` user (`SELECT, INSERT, UPDATE, DELETE` only), separate from `moriarty_hackathon` (`moriarty_app`).
+- **Database Isolation:** Web-Shield uses its own `web_shield` database and `shield_app` user, separate from `moriarty_hackathon` (`moriarty_app`). The Docker MySQL image grants `shield_app` all privileges on `web_shield`; for least privilege (`SELECT, INSERT, UPDATE, DELETE`), apply the grant shown in `schema.sql`.
 - **Automatic Retention:** `security_events` older than `14` days and expired bans are pruned hourly in bounded batches.
 - **No Unprotected Origin:** Neither port `8080`, `4000`, nor `3306` is published publicly in `docker-compose.yml`—all public traffic enters exclusively through `cloudflared`.
 

@@ -101,7 +101,12 @@ export async function handleAdminApi({
 
   // DELETE /_shield/api/blocked/:ip -> manual unban
   if (req.method === 'DELETE' && pathname.startsWith('/_shield/api/blocked/')) {
-    const ip = decodeURIComponent(pathname.slice('/_shield/api/blocked/'.length)).trim();
+    let ip;
+    try {
+      ip = decodeURIComponent(pathname.slice('/_shield/api/blocked/'.length)).trim();
+    } catch {
+      return sendJson(res, 400, { error: 'Invalid IP' });
+    }
     if (!ip) return sendJson(res, 400, { error: 'Missing IP' });
     const removed = await blocklist.unblock(ip);
     if (removed) {

@@ -16,8 +16,8 @@ import { BotChallenge } from './modules/botChallenge.js';
 import { WAFGuard } from './modules/wafGuard.js';
 import { AdminGuard } from './modules/adminGuard.js';
 import { handleAdminApi, timingSafeEqualStr } from './modules/adminApi.js';
-import { parseFormPayload } from './modules/requestBody.js';
-import { extractAccountKey, DEFAULT_ACCOUNT_FIELDS } from './modules/accountKey.js';
+import { parseFormPayload, isUninspectableBody } from './modules/requestBody.js';
+import { extractAccountKeys, DEFAULT_ACCOUNT_FIELDS } from './modules/accountKey.js';
 import { CrawlerVerifier } from './modules/crawlerVerifier.js';
 import { WebSocketProxy } from './modules/wsProxy.js';
 import { TurnstileGuard } from './modules/turnstile.js';
@@ -57,6 +57,9 @@ export function applyEnvOverrides(config, env = process.env) {
   }
   return out;
 }
+
+// Strict-tier requests naming more distinct accounts than this are rejected rather than partly counted.
+const MAX_ACCOUNT_KEYS = 8;
 
 const HOP_BY_HOP = new Set([
   'connection',
@@ -705,6 +708,12 @@ export async function createShieldServer({ config, storage, env = process.env, d
       return res.end(errBody('Payload too large', 'PAYLOAD_TOO_LARGE'));
     }
 
+    // Never forward a body that cannot be inspected: it would skip the account limit, WAF and form checks.
+    if (hasBody && isUninspectableBody(req)) {
+      res.writeHead(415, { 'Content-Type': 'application/json', Connection: 'close' });
+      return res.end(errBody('Unsupported request encoding', 'UNSUPPORTED_ENCODING'));
+    }
+
     let requestBodyBuf = null;
     if (hasBody) {
       try {
@@ -723,10 +732,7 @@ export async function createShieldServer({ config, storage, env = process.env, d
     // able to burn a victim's account budget (account-lockout DoS).
     const tsRule = turnstile.enabled ? turnstile.ruleFor(req.method, pathname) : null;
     if (tsRule) {
-      const tsPayload =
-        requestBodyBuf && requestBodyBuf.length > 0 && requestBodyBuf.length <= 32_768
-          ? parseFormPayload(req, requestBodyBuf)
-          : null;
+      const tsPayload = parseFormPayload(req, requestBodyBuf);
       const tsToken = turnstile.extractToken(req, tsPayload);
       const tsResult = tsToken
         ? await turnstile.verify(tsToken, ip, tsRule)
@@ -746,24 +752,28 @@ export async function createShieldServer({ config, storage, env = process.env, d
     }
 
     if (deferStrict) {
-      const accountKey = extractAccountKey(req, requestBodyBuf, accountFields, accountCookies);
-      const strictVerdict = accountKey
-        ? rateLimiter.checkAccount(accountKey)
-        : strictNoAccount === 'ceiling'
-          ? null
-          : rateLimiter.check(ip, pathname);
-      if (strictVerdict) {
-        res.setHeader('X-RateLimit-Limit', String(strictVerdict.limit));
-        res.setHeader('X-RateLimit-Remaining', String(strictVerdict.remaining));
+      const accountKeys = extractAccountKeys(req, requestBodyBuf, accountFields, accountCookies);
+      if (accountKeys.length > MAX_ACCOUNT_KEYS) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        return res.end(errBody('Too many account fields', 'BAD_REQUEST'));
       }
-      if (strictVerdict && !strictVerdict.allowed) {
-        recordRateLimited(ip, pathname, strictVerdict, { accountKey });
-        return sendRateLimited(res, strictVerdict);
+      // Count the request against every account it names; the tightest verdict wins.
+      const verdicts = accountKeys.map((accountKey) => ({ accountKey, ...rateLimiter.checkAccount(accountKey) }));
+      if (!verdicts.length && strictNoAccount !== 'ceiling') verdicts.push(rateLimiter.check(ip, pathname));
+      if (verdicts.length) {
+        const worst =
+          verdicts.find((v) => !v.allowed) ?? verdicts.reduce((a, b) => (b.remaining < a.remaining ? b : a));
+        res.setHeader('X-RateLimit-Limit', String(worst.limit));
+        res.setHeader('X-RateLimit-Remaining', String(worst.remaining));
+        if (!worst.allowed) {
+          recordRateLimited(ip, pathname, worst, { accountKey: worst.accountKey });
+          return sendRateLimited(res, worst);
+        }
       }
     }
 
     const skipBodyWaf = wafBodyExempt.some((p) => routeMatches(pathname, p));
-    if (!skipBodyWaf && requestBodyBuf && requestBodyBuf.length > 0 && requestBodyBuf.length <= 32_768) {
+    if (!skipBodyWaf && requestBodyBuf && requestBodyBuf.length > 0) {
       const bodyWaf = waf.inspect(ip, '', '', requestBodyBuf.toString('utf8'));
       if (bodyWaf.blocked) {
         return handleWafHit(ip, pathname, bodyWaf, res);
@@ -778,7 +788,7 @@ export async function createShieldServer({ config, storage, env = process.env, d
         const lp = String(p).toLowerCase();
         return lowerPathname === lp || lowerPathname.startsWith(`${lp}/`);
       });
-      const formPayload = requestBodyBuf.length <= 32_768 ? parseFormPayload(req, requestBodyBuf) : null;
+      const formPayload = parseFormPayload(req, requestBodyBuf);
       const hasFormFields =
         formPayload !== null &&
         (Object.prototype.hasOwnProperty.call(formPayload, 'formToken') ||
