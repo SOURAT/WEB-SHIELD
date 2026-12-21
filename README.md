@@ -1,5 +1,3 @@
-&lt;div align=&quot;center&quot;&gt;
-
 # 🛡️ Web-Shield
 
 ### Independent, Self-Hosted Reverse Proxy, WAF, Bot-Defense & Edge Gateway
@@ -8,7 +6,7 @@
 [Web-Shield CI](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FSOURAT%2FWEB-SHIELD%2Factions%2Fworkflows%2Fci.yml)
 [Node.js](https://www.google.com/search?q=https%3A%2F%2Fnodejs.org%2F)
 [Databases](https://www.google.com/search?q=docs%2FIMPLEMENTATION_GUIDE.md%232-choose-your-storage-mode)
-[](#key-capabilities)
+[](#-key-capabilities)
 
 *Drop Web-Shield in front of any web app or API — Node.js, Next.js, Python, Go, PHP, Ruby, Java, or Docker — for edge security, multi-upstream routing, auto-HTTPS, caching, rate limiting, and live observability with zero vendor lock-in.*
 
@@ -18,7 +16,6 @@
 [Databases](#-supported-databases) ·
 [Implementation Guide](https://www.google.com/search?q=docs%2FIMPLEMENTATION_GUIDE.md)
 
-&lt;/div&gt;
 
 ---
 
