@@ -54,6 +54,7 @@ export class WebSocketProxy {
   constructor({
     config,
     upstream,
+    router = null,
     upstreamTimeoutMs = 30_000,
     getClientIp,
     blocklist,
@@ -66,15 +67,8 @@ export class WebSocketProxy {
     onRateLimited,
     onWafHit,
   }) {
-    const ws = config ?? {};
-    this.enabled = ws.enabled !== false;
-    this.maxPerIp = Math.max(1, Number(ws.maxPerIp) || 20);
-    this.maxTotal = Math.max(1, Number(ws.maxTotal) || 5000);
-    this.idleTimeoutMs = Math.max(0, Number(ws.idleTimeoutMs) || 0);
-    this.allowedOrigins = (Array.isArray(ws.allowedOrigins) ? ws.allowedOrigins : [])
-      .map((o) => String(o).trim().toLowerCase().replace(/\/$/, ''))
-      .filter(Boolean);
     this.upstream = upstream;
+    this.router = router;
     this.upstreamTimeoutMs = upstreamTimeoutMs;
     this.getClientIp = getClientIp;
     this.blocklist = blocklist;
@@ -89,6 +83,18 @@ export class WebSocketProxy {
 
     this.tunnels = new Set(); // { client, upstream }
     this.perIp = new Map(); // ip -> active tunnel count
+    this.configure(config);
+  }
+
+  configure(config) {
+    const ws = config ?? {};
+    this.enabled = ws.enabled !== false;
+    this.maxPerIp = Math.max(1, Number(ws.maxPerIp) || 20);
+    this.maxTotal = Math.max(1, Number(ws.maxTotal) || 5000);
+    this.idleTimeoutMs = Math.max(0, Number(ws.idleTimeoutMs) || 0);
+    this.allowedOrigins = (Array.isArray(ws.allowedOrigins) ? ws.allowedOrigins : [])
+      .map((o) => String(o).trim().toLowerCase().replace(/\/$/, ''))
+      .filter(Boolean);
   }
 
   get active() {
@@ -173,11 +179,15 @@ export class WebSocketProxy {
       return this._reject(socket, 429, 'Too many concurrent WebSocket connections', { 'Retry-After': '30' });
     }
 
-    this._tunnel(req, socket, head, ip, `${pathname}${url.search}`);
+    const resolved = this.router
+      ? this.router.resolve(req.headers.host, pathname, url.search)
+      : { target: this.upstream, upstreamPath: `${pathname}${url.search}`, route: null };
+
+    this._tunnel(req, socket, head, ip, resolved.upstreamPath, resolved.target, resolved.route);
   }
 
-  _tunnel(req, client, head, ip, upstreamPath) {
-    const upstream = net.connect({ host: this.upstream.host, port: this.upstream.port });
+  _tunnel(req, client, head, ip, upstreamPath, target, route) {
+    const upstream = net.connect({ host: target.host, port: target.port });
     const tunnel = { client, upstream };
     this.tunnels.add(tunnel);
     this.perIp.set(ip, (this.perIp.get(ip) ?? 0) + 1);
@@ -212,7 +222,10 @@ export class WebSocketProxy {
       if (!upstreamResponded) finish(504, 'Upstream service timed out');
       else if (this.idleTimeoutMs > 0) finish();
     });
-    upstream.on('error', () => finish(502, 'Upstream service unavailable'));
+    upstream.on('error', () => {
+      this.router?.markUnhealthy(target);
+      finish(502, 'Upstream service unavailable');
+    });
     upstream.on('close', () => finish());
     client.on('error', () => finish());
     client.on('close', () => finish());
@@ -229,12 +242,18 @@ export class WebSocketProxy {
     upstream.on('end', lingerThenFinish);
 
     upstream.once('connect', () => {
+      this.router?.markHealthy(target);
       // Rebuild the handshake: keep every header (Upgrade/Connection/Sec-WebSocket-* must survive)
       // but replace any client-supplied X-Forwarded-For with the address Web-Shield resolved.
       const lines = [`GET ${upstreamPath} HTTP/1.1`];
       const raw = req.rawHeaders;
       for (let i = 0; i < raw.length; i += 2) {
-        if (raw[i].toLowerCase() === 'x-forwarded-for') continue;
+        const lower = raw[i].toLowerCase();
+        if (lower === 'x-forwarded-for') continue;
+        if (lower === 'host' && route?.rewriteHost) {
+          lines.push(`Host: ${route.rewriteHost}`);
+          continue;
+        }
         lines.push(`${raw[i]}: ${raw[i + 1]}`);
       }
       lines.push(`X-Forwarded-For: ${ip}`);

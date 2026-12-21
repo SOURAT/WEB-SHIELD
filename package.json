@@ -1,7 +1,7 @@
 {
   "name": "web-shield",
-  "version": "1.6.0",
-  "description": "Independent, universal Node.js 20 + MySQL InnoDB reverse proxy gateway with in-house LRU caching, tiered rate limiting, persistent IP bans, PoW bot protection, WAF probe detection, WebSocket passthrough, verified-crawler/webhook PoW exemptions, per-account strict limits, Cloudflare Turnstile, Docker/Tunnel deployment, and Admin UI.",
+  "version": "2.2.0",
+  "description": "Independent, universal Node.js + MySQL InnoDB reverse proxy gateway with multi-upstream routing & failover, streaming/SSE pass-through, compressed ETag/304 LRU caching, tiered per-account rate limiting, persistent IP bans, PoW/Turnstile bot protection, WAF, WebSocket passthrough, cluster pub/sub sync, hot config reload, Prometheus metrics, and Admin UI.",
   "type": "module",
   "engines": {
     "node": ">=18.0.0"
@@ -9,9 +9,14 @@
   "scripts": {
     "start": "node server.js",
     "demo": "node demo-upstream.js",
-    "test": "node --test tests/web-shield.test.mjs tests/patches.test.mjs tests/fixes.test.mjs tests/deploy.test.mjs tests/bypass.test.mjs"
+    "test": "node --test tests/web-shield.test.mjs tests/patches.test.mjs tests/fixes.test.mjs tests/deploy.test.mjs tests/bypass.test.mjs tests/security-fixes.test.mjs tests/multi-project.test.mjs tests/edge-readiness.test.mjs tests/polish-v22.test.mjs tests/ci-observability.test.mjs"
   },
   "dependencies": {
     "mysql2": "^3.11.0"
+  },
+  "optionalDependencies": {
+    "better-sqlite3": "^13.2.0",
+    "pg": "^8.23.1",
+    "sql.js": "^1.17.0"
   }
 }

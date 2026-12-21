@@ -1,139 +1,87 @@
 {
   "listenPort": 8080,
   "upstream": {
-    "host": "api",
+    "host": "127.0.0.1",
     "port": 4000,
     "timeoutMs": 30000,
     "maxSockets": 256
   },
+  "upstreams": [],
   "trustProxy": 1,
   "trustProxyHeader": "cf-connecting-ip",
-  "errorFormat": "envelope",
+  "errorFormat": "default",
   "maxBodyBytes": 131072,
   "maxCacheEntries": 2000,
   "maxCacheBodyBytes": 524288,
+  "streamPaths": [
+    "/api/uploads",
+    "/api/events"
+  ],
+  "securityHeaders": {
+    "x-content-type-options": "nosniff",
+    "x-frame-options": "SAMEORIGIN",
+    "referrer-policy": "strict-origin-when-cross-origin"
+  },
   "rateLimits": {
     "default": {
       "windowMs": 60000,
-      "maxRequests": 900
+      "maxRequests": 300
     },
     "strict": {
       "windowMs": 900000,
       "maxRequests": 15,
       "paths": [
-        "/api/v1/auth/login",
-        "/api/v1/auth/register",
-        "/api/v1/auth/signup",
-        "/api/v1/auth/forgot-password",
-        "/api/v1/auth/reset-password",
-        "/api/v1/auth/resend-otp",
-        "/api/v1/auth/verify-email-otp",
-        "/api/v1/auth/mfa",
-        "/api/v1/auth/admin/2fa",
-        "/api/v1/auth/change-password",
-        "/api/v1/public/inquiries",
-        "/api/v1/user/uploads/sign",
-        "/api/v1/admin/uploads/sign",
-        "/api/v1/superadmin/uploads/sign",
-        "/api/v1/user/payment",
-        "/api/v1/payments/submit"
+        "/api/auth/login",
+        "/api/auth/register",
+        {
+          "path": "/api/auth/reset-password",
+          "noAccount": "ip"
+        }
       ],
       "perAccount": true,
       "accountFields": [
         "email",
-        "senderEmail",
-        "challengeToken"
-      ],
-      "accountCookies": [
-        "moriarty_sid"
+        "username"
       ],
       "noAccount": "ceiling",
-      "ipMaxRequests": 600,
+      "ipMaxRequests": 300,
       "ipBan": false
     }
   },
   "cacheRoutes": [
     {
-      "prefix": "/api/v1/public/bootstrap",
+      "prefix": "/api/public",
       "ttlMs": 30000,
-      "varyOrigin": true
-    },
-    {
-      "prefix": "/api/v1/public/notices",
-      "ttlMs": 15000,
-      "varyOrigin": true
-    },
-    {
-      "prefix": "/api/v1/public/faqs",
-      "ttlMs": 60000,
-      "varyOrigin": true
-    },
-    {
-      "prefix": "/api/v1/public/gallery",
-      "ttlMs": 60000,
-      "varyOrigin": true
-    },
-    {
-      "prefix": "/api/v1/public/terms",
-      "ttlMs": 60000,
       "varyOrigin": true
     }
   ],
   "botProtection": {
     "enabled": false,
     "exemptPaths": [
-      "/api/v1/health"
+      "/api/health"
     ]
   },
   "turnstile": {
-    "enabled": true,
-    "routes": [
-      {
-        "path": "/api/v1/auth/register"
-      },
-      {
-        "path": "/api/v1/auth/signup"
-      },
-      {
-        "path": "/api/v1/auth/login"
-      },
-      {
-        "path": "/api/v1/auth/forgot-password"
-      },
-      {
-        "path": "/api/v1/auth/resend-otp"
-      },
-      {
-        "path": "/api/v1/public/inquiries"
-      }
-    ],
-    "expectedHostnames": [
-      "moriarty.gcettb.in"
-    ],
+    "enabled": false,
+    "routes": [],
+    "expectedHostnames": [],
     "failOpen": false
   },
   "cors": {
-    "allowedOrigins": [
-      "https://moriarty.gcettb.in"
-    ],
-    "allowCredentials": true
+    "allowedOrigins": [],
+    "allowCredentials": false
   },
   "websocket": {
-    "enabled": false
+    "enabled": true,
+    "maxPerIp": 20,
+    "maxTotal": 5000,
+    "idleTimeoutMs": 0
   },
   "waf": {
     "enabled": true,
-    "strikesBeforeBan": 20,
-    "bodyExemptPaths": [
-      "/api/v1/admin",
-      "/api/v1/superadmin",
-      "/api/v1/judge",
-      "/api/v1/user",
-      "/api/v1/teams",
-      "/api/v1/submissions",
-      "/api/v1/payments",
-      "/api/v1/public/inquiries"
-    ]
+    "strikesBeforeBan": 10,
+    "maxInspectBytes": 131072,
+    "bodyExemptPaths": []
   },
   "admin": {
     "maxFailures": 5,
@@ -141,9 +89,12 @@
     "lockoutMs": 900000,
     "allowedIps": [
       "127.0.0.1",
-      "172.16.0.0/12",
-      "203.0.113.10"
+      "::1",
+      "172.16.0.0/12"
     ]
+  },
+  "logging": {
+    "enabled": false
   },
   "retention": {
     "eventsDays": 14

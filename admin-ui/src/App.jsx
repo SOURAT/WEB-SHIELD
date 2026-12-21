@@ -22,8 +22,10 @@ export default function App() {
   const [blocked, setBlocked] = useState([]);
   const [cacheData, setCacheData] = useState({ stats: { entries: 0, maxEntries: 0, totalBytes: 0 }, entries: [] });
   const [events, setEvents] = useState([]);
+  const [upstreams, setUpstreams] = useState([]);
   const [config, setConfig] = useState({});
   const [eventFilter, setEventFilter] = useState('all');
+  const [reloadMsg, setReloadMsg] = useState('');
 
   const [banIp, setBanIp] = useState('');
   const [banReason, setBanReason] = useState('manual_ban');
@@ -46,36 +48,56 @@ export default function App() {
     [adminKey]
   );
 
-  const refreshAll = useCallback(async () => {
+  const handleAuthError = useCallback((err) => {
+    if (err.message === 'UNAUTHORIZED') {
+      sessionStorage.removeItem('shield_admin_key');
+      setAdminKey('');
+      setLoginErr('Invalid or expired admin key.');
+    }
+  }, []);
+
+  // Poll only /stats plus the currently active tab (avoids hammering all 5 endpoints every 5s)
+  const refreshActiveTab = useCallback(async () => {
     if (!adminKey) return;
     try {
-      const [s, b, c, ev, cfg] = await Promise.all([
-        api('/_shield/api/stats'),
-        api('/_shield/api/blocked'),
-        api('/_shield/api/cache'),
-        api('/_shield/api/events?limit=100'),
-        api('/_shield/api/config'),
-      ]);
+      const reqs = [api('/_shield/api/stats')];
+      if (tab === 'blocked') reqs.push(api('/_shield/api/blocked'));
+      else if (tab === 'cache') reqs.push(api('/_shield/api/cache'));
+      else if (tab === 'events') reqs.push(api('/_shield/api/events?limit=100'));
+      else if (tab === 'upstreams') reqs.push(api('/_shield/api/upstreams'));
+
+      const [s, tabPayload] = await Promise.all(reqs);
       setStats(s);
-      setBlocked(b.items || []);
-      setCacheData(c);
-      setEvents(ev.events || []);
+      if (tab === 'blocked' && tabPayload) setBlocked(tabPayload.items || []);
+      else if (tab === 'cache' && tabPayload) setCacheData(tabPayload);
+      else if (tab === 'events' && tabPayload) setEvents(tabPayload.items || tabPayload.events || []);
+      else if (tab === 'upstreams' && tabPayload) setUpstreams(tabPayload.items || []);
+    } catch (err) {
+      handleAuthError(err);
+    }
+  }, [adminKey, api, tab, handleAuthError]);
+
+  const fetchConfig = useCallback(async () => {
+    if (!adminKey) return;
+    try {
+      const cfg = await api('/_shield/api/config');
       setConfig(cfg.config || {});
     } catch (err) {
-      if (err.message === 'UNAUTHORIZED') {
-        sessionStorage.removeItem('shield_admin_key');
-        setAdminKey('');
-        setLoginErr('Invalid or expired admin key.');
-      }
+      handleAuthError(err);
     }
-  }, [adminKey, api]);
+  }, [adminKey, api, handleAuthError]);
 
   useEffect(() => {
     if (!adminKey) return;
-    refreshAll();
-    const id = setInterval(refreshAll, 5000);
+    fetchConfig();
+  }, [adminKey, fetchConfig]);
+
+  useEffect(() => {
+    if (!adminKey) return;
+    refreshActiveTab();
+    const id = setInterval(refreshActiveTab, 5000);
     return () => clearInterval(id);
-  }, [adminKey, refreshAll]);
+  }, [adminKey, refreshActiveTab]);
 
   async function handleLogin(e) {
     e.preventDefault();
@@ -100,12 +122,12 @@ export default function App() {
       body: JSON.stringify({ ip: banIp.trim(), reason: banReason.trim(), durationMinutes: Number(banMins) }),
     });
     setBanIp('');
-    refreshAll();
+    refreshActiveTab();
   }
 
   async function handleUnban(ip) {
     await api(`/_shield/api/blocked/${encodeURIComponent(ip)}`, { method: 'DELETE' });
-    refreshAll();
+    refreshActiveTab();
   }
 
   async function handlePurge(e) {
@@ -116,12 +138,24 @@ export default function App() {
       body: JSON.stringify({ prefix: purgePrefix.trim() }),
     });
     setPurgePrefix('');
-    refreshAll();
+    refreshActiveTab();
   }
 
   async function handlePurgeAll() {
     await api('/_shield/api/cache/purge', { method: 'POST', body: JSON.stringify({ all: true }) });
-    refreshAll();
+    refreshActiveTab();
+  }
+
+  async function handleReloadConfig() {
+    setReloadMsg('');
+    const res = await api('/_shield/api/reload', { method: 'POST', body: '{}' });
+    if (res.reloaded) {
+      setReloadMsg('Configuration reloaded.');
+      fetchConfig();
+      refreshActiveTab();
+    } else {
+      setReloadMsg(res.error || 'Reload failed.');
+    }
   }
 
   if (!adminKey) {
@@ -165,12 +199,17 @@ export default function App() {
             <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-sky-500/15 text-sky-400">
               storage: {stats?.storageMode ?? '...'}
             </span>
+            {stats?.clusterMode && stats.clusterMode !== 'none' && (
+              <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-violet-500/15 text-violet-300">
+                cluster: {stats.clusterMode}
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2.5">
             <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-400">
               Uptime {fmtMs((stats?.uptimeSec ?? 0) * 1000)}
             </span>
-            <button onClick={refreshAll} className="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs font-semibold hover:bg-slate-700 cursor-pointer">
+            <button onClick={() => { refreshActiveTab(); fetchConfig(); }} className="px-3 py-1.5 rounded-lg bg-slate-800 border border-slate-700 text-xs font-semibold hover:bg-slate-700 cursor-pointer">
               Refresh
             </button>
             <button
@@ -193,7 +232,9 @@ export default function App() {
           <div className="rounded-xl bg-slate-900 border border-slate-800 p-4">
             <div className="text-xs uppercase tracking-wider text-slate-400">Cache Hit Rate</div>
             <div className="text-2xl font-bold mt-1">{stats?.cache.hitRate ?? 0}%</div>
-            <div className="text-xs text-slate-400 mt-1">{stats?.cache.hits ?? 0} hits · {stats?.cache.misses ?? 0} misses</div>
+            <div className="text-xs text-slate-400 mt-1">
+              {stats?.cache.hits ?? 0} hits · {stats?.cache.misses ?? 0} misses · {stats?.requests.cacheCoalesced ?? 0} coalesced
+            </div>
           </div>
           <div className="rounded-xl bg-slate-900 border border-slate-800 p-4">
             <div className="text-xs uppercase tracking-wider text-slate-400">Active IP Bans</div>
@@ -204,7 +245,7 @@ export default function App() {
             <div className="text-xs uppercase tracking-wider text-slate-400">Threats Mitigated</div>
             <div className="text-2xl font-bold mt-1">{threats}</div>
             <div className="text-xs text-slate-400 mt-1">
-              {stats?.requests.rateLimited ?? 0} rate · {stats?.requests.wafBlocked ?? 0} WAF · {stats?.requests.botChallenged ?? 0} bots
+              {stats?.requests.rateLimited ?? 0} rate · {stats?.requests.wafBlocked ?? 0} WAF ({stats?.requests.wafAudited ?? 0} audit) · {stats?.requests.botChallenged ?? 0} bots
             </div>
           </div>
         </div>
@@ -214,6 +255,7 @@ export default function App() {
             ['blocked', 'Blocked IPs'],
             ['cache', 'Cache Inspector'],
             ['events', 'Security Events'],
+            ['upstreams', 'Upstreams'],
             ['config', 'Config'],
           ].map(([id, label]) => (
             <button
@@ -330,9 +372,56 @@ export default function App() {
           </div>
         )}
 
+        {tab === 'upstreams' && (
+          <div className="rounded-xl bg-slate-900 border border-slate-800 p-4 overflow-x-auto">
+            <div className="flex items-center justify-between mb-3">
+              <h2 className="text-sm font-semibold text-slate-200">Live Upstream Health</h2>
+              <span className="text-xs text-slate-400">
+                rate-limit: {stats?.rateLimitMode || 'local'} · role: {stats?.operator?.role || 'admin'}
+              </span>
+            </div>
+            <table className="w-full text-sm text-left">
+              <thead className="text-xs uppercase text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th className="py-2 pr-4">Route</th>
+                  <th className="py-2 pr-4">Target</th>
+                  <th className="py-2 pr-4">Protocol</th>
+                  <th className="py-2 pr-4">Weight</th>
+                  <th className="py-2">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800">
+                {upstreams.flatMap((r) =>
+                  (r.targets || []).map((t, idx) => (
+                    <tr key={`${r.name}-${idx}`}>
+                      <td className="py-2 pr-4 font-mono text-xs">{r.name}{r.pathPrefix ? ` (${r.pathPrefix})` : ''}</td>
+                      <td className="py-2 pr-4 font-mono text-xs">{t.host}:{t.port}</td>
+                      <td className="py-2 pr-4 text-xs">{t.http2 ? `${t.protocol}/h2` : t.protocol}</td>
+                      <td className="py-2 pr-4 text-xs">{t.weight}</td>
+                      <td className="py-2 text-xs font-semibold">
+                        <span className={t.healthy ? 'text-emerald-400' : 'text-rose-400'}>
+                          {t.healthy ? 'HEALTHY' : 'DOWN'}
+                        </span>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
         {tab === 'config' && (
-          <div className="rounded-xl bg-slate-900 border border-slate-800 p-4">
-            <pre className="text-xs font-mono text-slate-300 overflow-x-auto">{JSON.stringify(config, null, 2)}</pre>
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <button onClick={handleReloadConfig} className="rounded-lg bg-sky-400 text-slate-950 font-semibold px-4 py-2 text-xs cursor-pointer">
+                Hot Reload Config
+              </button>
+              {reloadMsg && <span className="text-xs text-slate-300">{reloadMsg}</span>}
+            </div>
+            <div className="rounded-xl bg-slate-900 border border-slate-800 p-4">
+              <pre className="text-xs font-mono text-slate-300 overflow-x-auto">{JSON.stringify(config, null, 2)}</pre>
+            </div>
           </div>
         )}
       </main>

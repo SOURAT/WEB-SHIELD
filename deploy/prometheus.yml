@@ -1,0 +1,19 @@
+# Companion Prometheus scrape config for Web-Shield (/_shield/metrics)
+# Tip: Use SHIELD_READONLY_KEY (not your full admin key) for scraping.
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: web-shield
+    metrics_path: /_shield/metrics
+    scheme: http # Change to https when standalone TLS is enabled
+    static_configs:
+      - targets:
+          - 127.0.0.1:8080
+    # Pass your SHIELD_READONLY_KEY (or SHIELD_ADMIN_KEY) via custom header
+    http_headers:
+      X-Shield-Admin:
+        values:
+          - replace-with-your-readonly-key

@@ -57,9 +57,10 @@ export class LRUCache {
 
   invalidatePrefix(prefix) {
     this.generation += 1;
+    const needle = String(prefix ?? '').toLowerCase();
     let removed = 0;
     for (const key of this.store.keys()) {
-      if (key.startsWith(prefix)) {
+      if (key.toLowerCase().startsWith(needle)) {
         this.store.delete(key);
         removed += 1;
       }

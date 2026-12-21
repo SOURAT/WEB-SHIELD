@@ -9,6 +9,7 @@ const ESCALATION_MS = [
 ];
 
 const DEFAULT_STRIKE_RETENTION_MS = 7 * 24 * 60 * 60_000; // 7 days
+const DEFAULT_MAX_STRIKE_HISTORY = 100_000;
 
 // High-volume, low-value events are written at most once per IP per window so an
 // attacker cannot turn every rejected request into a MySQL INSERT.
@@ -24,12 +25,21 @@ const EVENT_THROTTLE_MS = {
 const MAX_THROTTLE_KEYS = 20_000;
 
 export class IPBlocklist {
-  constructor(storage, { strikeRetentionMs = DEFAULT_STRIKE_RETENTION_MS } = {}) {
+  constructor(
+    storage,
+    {
+      strikeRetentionMs = DEFAULT_STRIKE_RETENTION_MS,
+      maxStrikeHistory = DEFAULT_MAX_STRIKE_HISTORY,
+    } = {}
+  ) {
     this.storage = storage;
     this.strikeRetentionMs = Math.max(60_000, Number(strikeRetentionMs) || DEFAULT_STRIKE_RETENTION_MS);
+    this.maxStrikeHistory = Math.max(100, Number(maxStrikeHistory) || DEFAULT_MAX_STRIKE_HISTORY);
     this.map = new Map(); // ip -> { reason, strikes, blockedAt, expiresAt }
     this.strikeHistory = new Map(); // ip -> { strikes, lastBannedAt }
     this.eventThrottle = new Map(); // "ip|type" -> last logged timestamp
+    this.pendingWrites = new Map(); // ip -> { entry, seq } — protects in-flight/failed DB writes from load() wipes
+    this._writeSeq = 0;
   }
 
   _shouldLogEvent(ip, eventType, now = Date.now()) {
@@ -53,6 +63,11 @@ export class IPBlocklist {
     const prev = this.strikeHistory.get(ip);
     const mergedStrikes = Math.max(prev?.strikes ?? 0, Number(strikes) || 1);
     const mergedTs = Math.max(prev?.lastBannedAt ?? 0, Number(timestamp) || Date.now());
+    if (prev) {
+      this.strikeHistory.delete(ip);
+    } else if (this.strikeHistory.size >= this.maxStrikeHistory) {
+      this._pruneStrikeHistory(Date.now(), true);
+    }
     this.strikeHistory.set(ip, { strikes: mergedStrikes, lastBannedAt: mergedTs });
   }
 
@@ -69,10 +84,19 @@ export class IPBlocklist {
     return hist.strikes;
   }
 
-  _pruneStrikeHistory(now = Date.now()) {
+  _pruneStrikeHistory(now = Date.now(), force = false) {
     for (const [ip, hist] of this.strikeHistory.entries()) {
       if (now - hist.lastBannedAt > this.strikeRetentionMs && !this.map.has(ip)) {
         this.strikeHistory.delete(ip);
+      }
+    }
+    if (force && this.strikeHistory.size >= this.maxStrikeHistory) {
+      const drop = Math.ceil(this.maxStrikeHistory / 10);
+      let removed = 0;
+      for (const ip of this.strikeHistory.keys()) {
+        if (this.map.has(ip)) continue;
+        this.strikeHistory.delete(ip);
+        if (++removed >= drop) break;
       }
     }
   }
@@ -85,7 +109,7 @@ export class IPBlocklist {
     }
 
     const active = await this.storage.loadActiveBans();
-    this.map.clear();
+    const nextMap = new Map();
     for (const row of active) {
       const entry = {
         reason: row.reason,
@@ -93,9 +117,26 @@ export class IPBlocklist {
         blockedAt: row.blockedAt,
         expiresAt: row.expiresAt,
       };
-      this.map.set(row.ip, entry);
+      nextMap.set(row.ip, entry);
       this._rememberStrike(row.ip, entry.strikes, entry.blockedAt);
     }
+
+    // Reconcile any local bans whose async DB upsert is still in flight or transiently failed,
+    // so a periodic sync never wipes an active ban from RAM.
+    const postLoadNow = Date.now();
+    for (const [ip, pending] of this.pendingWrites.entries()) {
+      if (pending.entry.expiresAt <= postLoadNow) {
+        this.pendingWrites.delete(ip);
+        continue;
+      }
+      const existing = nextMap.get(ip);
+      if (!existing || pending.entry.blockedAt >= existing.blockedAt) {
+        nextMap.set(ip, pending.entry);
+        this._rememberStrike(ip, pending.entry.strikes, pending.entry.blockedAt);
+      }
+    }
+
+    this.map = nextMap;
 
     if (typeof this.storage.loadRecentStrikes === 'function') {
       const recent = await this.storage.loadRecentStrikes(this.strikeRetentionMs);
@@ -115,6 +156,7 @@ export class IPBlocklist {
       // Preserve strike count before evicting the expired active ban
       this._rememberStrike(ip, entry.strikes, entry.blockedAt);
       this.map.delete(ip);
+      this.pendingWrites.delete(ip);
       return false;
     }
     return true;
@@ -142,12 +184,23 @@ export class IPBlocklist {
 
     // 1. Apply immediately in RAM and update strike history
     this.map.set(ip, entry);
-    this.strikeHistory.set(ip, { strikes, lastBannedAt: now });
+    this._rememberStrike(ip, strikes, now);
 
-    // 2. Persist asynchronously without blocking the HTTP request path
-    this.storage.upsertBan({ ip, ...entry }).catch((err) => {
-      console.error('[web-shield] Failed to persist IP ban:', err.message);
-    });
+    // 2. Track pending write so periodic load() cannot overwrite it before DB commit
+    const seq = ++this._writeSeq;
+    this.pendingWrites.set(ip, { entry, seq });
+
+    // 3. Persist asynchronously without blocking the HTTP request path
+    this.storage
+      .upsertBan({ ip, ...entry })
+      .then(() => {
+        if (this.pendingWrites.get(ip)?.seq === seq) {
+          this.pendingWrites.delete(ip);
+        }
+      })
+      .catch((err) => {
+        console.error('[web-shield] Failed to persist IP ban:', err.message);
+      });
 
     return { ip, ...entry };
   }
@@ -155,6 +208,7 @@ export class IPBlocklist {
   async unblock(ip) {
     const existedInRam = this.map.delete(ip);
     this.strikeHistory.delete(ip);
+    this.pendingWrites.delete(ip);
     const existedInDb = await this.storage.deleteBan(ip);
     return existedInRam || existedInDb;
   }
@@ -166,6 +220,7 @@ export class IPBlocklist {
       if (now > entry.expiresAt) {
         this._rememberStrike(ip, entry.strikes, entry.blockedAt);
         this.map.delete(ip);
+        this.pendingWrites.delete(ip);
         continue;
       }
       results.push({

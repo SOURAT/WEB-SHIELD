@@ -1,11 +1,12 @@
-# Web-Shield + MySQL + Cloudflare Tunnel (no Nginx, no open inbound ports).
+# Web-Shield Universal Stack: MySQL 8.4 + Web-Shield + Cloudflare Tunnel (no Nginx, no open inbound ports).
 #
-#   Visitor -> Cloudflare -> cloudflared -> shield:8080 -> your API -> your MySQL
+#   Visitor -> Cloudflare -> cloudflared -> shield:8080 -> your upstream API(s)
 #
 # 1) cp .env.example .env            and fill every value
-# 2) cp config.moriarty.example.json config.api.json   and edit domains/routes
+# 2) cp config.json config.prod.json and customize routes/upstreams for your project
 # 3) docker compose up -d --build
-# See docs/DEPLOY.md for the full walkthrough.
+#
+# For a full example including an app backend container, see docker-compose.moriarty.example.yml.
 
 services:
   mysql:
@@ -43,13 +44,15 @@ services:
       SHIELD_SECRET: ${SHIELD_SECRET:?set SHIELD_SECRET in .env}
       SHIELD_ADMIN_KEY: ${SHIELD_ADMIN_KEY:?set SHIELD_ADMIN_KEY in .env}
       TURNSTILE_SECRET: ${TURNSTILE_SECRET:-}
+      SHIELD_REDIS_URL: ${SHIELD_REDIS_URL:-}
+      SHIELD_ACCESS_LOG: ${SHIELD_ACCESS_LOG:-true}
       SHIELD_CONFIG: /app/config/config.json
       SHIELD_LISTEN_HOST: 0.0.0.0
-      SHIELD_TRUST_PROXY: "1"
-      SHIELD_UPSTREAM_HOST: ${SHIELD_UPSTREAM_HOST:-api}
+      SHIELD_TRUST_PROXY: ${SHIELD_TRUST_PROXY:-1}
+      SHIELD_UPSTREAM_HOST: ${SHIELD_UPSTREAM_HOST:-host.docker.internal}
       SHIELD_UPSTREAM_PORT: ${SHIELD_UPSTREAM_PORT:-4000}
     volumes:
-      - ./config.api.json:/app/config/config.json:ro
+      - ${SHIELD_CONFIG_FILE:-./config.json}:/app/config/config.json:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     # No "ports:" on purpose: nothing is published to the internet. Only cloudflared (same network) reaches it.
@@ -71,29 +74,6 @@ services:
       TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN in .env}
     depends_on:
       shield:
-        condition: service_healthy
-    networks: [internal]
-
-  api:
-    build: ../Moriarty-main/backend
-    restart: unless-stopped
-    env_file:
-      - ../Moriarty-main/backend/.env
-    environment:
-      NODE_ENV: production
-      HOST: 0.0.0.0
-      PORT: "4000"
-      DB_HOST: mysql
-      DB_PORT: "3306"
-      DB_SSL: self-signed
-      COOKIE_SECURE: "true"
-      COOKIE_SAME_SITE: Lax
-      CORS_ALLOWED_ORIGINS: https://moriarty.gcettb.in
-      RATE_LIMIT_SCALE: "20"
-    expose:
-      - "4000"
-    depends_on:
-      mysql:
         condition: service_healthy
     networks: [internal]
 
