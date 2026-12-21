@@ -105,7 +105,7 @@ jobs:
       - name: Load MariaDB schema
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq mariadb-client >/dev/null
-          mysql -h 127.0.0.1 -P 3306 -u root -pshield_ci_root_pw web_shield < schema.sql
+          mysql --skip-ssl -h 127.0.0.1 -P 3306 -u root -pshield_ci_root_pw web_shield < schema.sql
 
       - name: Run real multi-database & metrics E2E smoke test
         env:
