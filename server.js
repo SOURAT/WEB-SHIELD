@@ -874,7 +874,8 @@ export async function createShieldServer({
     wsProxy.configure(loaded.websocket);
     wsProxy.powEnabled = Boolean(loaded.botProtection?.enabled);
     // Zero-downtime TLS certificate reload (e.g., after Certbot/ACME renewal)
-    if (loaded.tls?.enabled && typeof server?.setSecureContext === 'function') {
+    if (loaded.tls?.enabled && typeof server?.setSecureContext === 'function' &&
+        (loaded.tls.cert || (fs.existsSync(loaded.tls.certPath || '') && fs.existsSync(loaded.tls.keyPath || '')))) {
       const cert = loaded.tls.cert || fs.readFileSync(loaded.tls.certPath);
       const key = loaded.tls.key || fs.readFileSync(loaded.tls.keyPath);
       server.setSecureContext({ cert, key });
@@ -954,7 +955,7 @@ export async function createShieldServer({
 
     if (pathname.startsWith('/_shield/api/')) {
       if (!adminPreflight(req, res, ip, pathname)) return;
-      return handleAdminApi({
+      return await handleAdminApi({
         req,
         res,
         url,
@@ -1022,14 +1023,16 @@ export async function createShieldServer({
     }
 
     // 2. Tiered Sliding-Window Rate Limiter
-    const hasBody = !['GET', 'HEAD', 'OPTIONS'].includes(req.method || 'GET');
+    const writeMethod = !['GET', 'HEAD', 'OPTIONS'].includes(req.method || 'GET');
+    const hasBody =
+      writeMethod || Number(req.headers['content-length'] || 0) > 0 || Boolean(req.headers['transfer-encoding']);
     const reqHost = req.headers.host || req.headers[':authority'] || '';
     const matchedUpstreamRoute = router.matchRoute(reqHost, pathname);
     const streamRule = findStreamRule(pathname);
     const isStreaming = Boolean(streamRule) || Boolean(matchedUpstreamRoute?.stream);
 
     const strictRule = rateLimiter.strictRuleFor(pathname);
-    const deferStrict = runtime.perAccount && hasBody && !isStreaming && Boolean(strictRule);
+    const deferStrict = runtime.perAccount && writeMethod && !isStreaming && Boolean(strictRule);
     const rl = deferStrict ? await rateLimiter.checkIpCeilingAsync(ip) : await rateLimiter.checkAsync(ip, pathname);
     res.setHeader('X-RateLimit-Limit', String(rl.limit));
     res.setHeader('X-RateLimit-Remaining', String(rl.remaining));
@@ -1293,14 +1296,17 @@ export async function createShieldServer({
 
     // 7. In-House LRU + TTL Cache Check (GET only; skipped for streaming & authenticated/private traffic)
     const cacheRule = !isStreaming && req.method === 'GET' ? findCacheRule(pathname) : null;
-    const cacheEligible = Boolean(cacheRule) && isCacheEligibleRequest(req, cacheRule);
+    // A request body can change the response without being part of the key.
+    const cacheEligible = Boolean(cacheRule) && !hasBody && isCacheEligibleRequest(req, cacheRule);
     const cacheVaryOrigin = Boolean(cacheRule?.varyOrigin) && runtime.corsOrigins.size > 0;
     let originPart = '';
     if (cacheVaryOrigin) {
       const o = typeof req.headers.origin === 'string' ? req.headers.origin.trim().toLowerCase().replace(/\/$/, '') : '';
       originPart = runtime.corsOrigins.has(o) ? `|o:${o}` : '|o:';
     }
-    const cacheKey = `${pathname.toLowerCase()}${url.search}${originPart}`;
+    // Case-folding is only safe when the backend routes case-insensitively, so routes opt in.
+    const keyPath = cacheRule?.ignorePathCase ? pathname.toLowerCase() : pathname;
+    const cacheKey = `${keyPath}${url.search}|h:${String(reqHost).toLowerCase()}${originPart}`;
 
     const failUpstream = (err) => {
       if (res.destroyed || res.writableEnded) return;
@@ -1396,6 +1402,11 @@ export async function createShieldServer({
       upstreamHeaders['content-length'] = String(requestBodyBuf.length);
     }
 
+    // Node only frames a streamed body automatically for some methods; be explicit.
+    if (isStreaming && hasBody && !upstreamHeaders['content-length']) {
+      upstreamHeaders['transfer-encoding'] = 'chunked';
+    }
+
     const maxCacheBytes = activeConfig.maxCacheBodyBytes ?? 524_288;
     const isIdempotent = req.method === 'GET' || req.method === 'HEAD';
     const upstreamPath = router.rewritePath(matchedUpstreamRoute, pathname, url.search);
@@ -1427,6 +1438,7 @@ export async function createShieldServer({
           h2Sessions.set(targetKey, session);
         }
         const h2Headers = { ...upstreamHeaders };
+        delete h2Headers['transfer-encoding'];
         const h2Authority = h2Headers.host || `${target.host}:${target.port}`;
         delete h2Headers.host;
         h2Headers[':method'] = req.method || 'GET';
@@ -1615,16 +1627,36 @@ export async function createShieldServer({
     forward(0);
   };
 
+  const safeRequestHandler = (req, res) => {
+    requestHandler(req, res).catch((err) => {
+      console.error('[web-shield] Request handler failed:', err);
+      if (res.headersSent) return res.destroy();
+      res.writeHead(500, { 'Content-Type': 'application/json' });
+      res.end(errBody('Internal server error', 'INTERNAL_ERROR'));
+    });
+  };
+
   // Optional standalone HTTPS/TLS termination (HTTP/2 with HTTP/1.1 fallback by default)
   let server;
   let redirectServer = null;
   if (activeConfig.tls?.enabled) {
-    const cert = activeConfig.tls.cert || fs.readFileSync(activeConfig.tls.certPath);
-    const key = activeConfig.tls.key || fs.readFileSync(activeConfig.tls.keyPath);
+    // On a fresh install with ACME enabled there is no certificate yet. Start anyway (handshakes
+    // fail until the first certificate is issued and loaded) so the port-80 challenge server can run.
+    const haveCert =
+      Boolean(activeConfig.tls.cert && activeConfig.tls.key) ||
+      (fs.existsSync(activeConfig.tls.certPath || '') && fs.existsSync(activeConfig.tls.keyPath || ''));
+    const credentials = haveCert
+      ? {
+          cert: activeConfig.tls.cert || fs.readFileSync(activeConfig.tls.certPath),
+          key: activeConfig.tls.key || fs.readFileSync(activeConfig.tls.keyPath),
+        }
+      : activeConfig.tls.acme?.enabled
+        ? {}
+        : { cert: fs.readFileSync(activeConfig.tls.certPath), key: fs.readFileSync(activeConfig.tls.keyPath) };
     if (activeConfig.tls.http2 === false) {
-      server = https.createServer({ cert, key }, requestHandler);
+      server = https.createServer(credentials, safeRequestHandler);
     } else {
-      server = http2.createSecureServer({ cert, key, allowHTTP1: true }, requestHandler);
+      server = http2.createSecureServer({ ...credentials, allowHTTP1: true }, safeRequestHandler);
     }
 
     // Optional companion HTTP->HTTPS 308 redirect server (with optional Let's Encrypt HTTP-01 webroot)
@@ -1642,7 +1674,12 @@ export async function createShieldServer({
             }
           }
         }
-        const host = String(rReq.headers.host || 'localhost').replace(/:\d+$/, '');
+        const hostHeader = String(rReq.headers.host || 'localhost').replace(/:\d+$/, '');
+        if (!/^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])$/i.test(hostHeader)) {
+          rRes.writeHead(400, { 'Content-Type': 'text/plain' });
+          return rRes.end('Bad Request');
+        }
+        const host = hostHeader;
         const httpsPort = activeConfig.tls.publicPort || activeConfig.listenPort || 443;
         const portSuffix = httpsPort === 443 ? '' : `:${httpsPort}`;
         rRes.writeHead(308, { Location: `https://${host}${portSuffix}${rawUrl}` });
@@ -1650,7 +1687,7 @@ export async function createShieldServer({
       });
     }
   } else {
-    server = http.createServer(requestHandler);
+    server = http.createServer(safeRequestHandler);
   }
 
   // Optional TCP-level per-IP connection cap (L4 socket guard before HTTP parsing)

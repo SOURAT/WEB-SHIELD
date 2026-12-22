@@ -140,7 +140,7 @@ test('IPBlocklist.strikeHistory stays bounded at maxStrikeHistory', () => {
 test('route matching is case-insensitive for cache & WAF bodyExemptPaths and boundary-aware for strict rate limits', async () => {
   const stack = await startFixture({
     config: {
-      cacheRoutes: [{ prefix: '/api/v1/public/bootstrap', ttlMs: 30_000 }],
+      cacheRoutes: [{ prefix: '/api/v1/public/bootstrap', ttlMs: 30_000, ignorePathCase: true }],
       waf: { enabled: true, strikesBeforeBan: 10, bodyExemptPaths: ['/api/v1/submissions'] },
       rateLimits: {
         default: { windowMs: 60_000, maxRequests: 100 },

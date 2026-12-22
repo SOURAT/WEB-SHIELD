@@ -200,7 +200,7 @@ export async function handleAdminApi({
   // GET /_shield/api/events
   if (req.method === 'GET' && pathname === '/_shield/api/events') {
     const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 50)));
-    const items = await blocklist.recentEvents(limit);
+    const items = await blocklist.getEvents(limit);
     return sendJson(res, 200, { items });
   }
 

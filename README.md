@@ -2,11 +2,10 @@
 
 ### Independent, Self-Hosted Reverse Proxy, WAF, Bot-Defense & Edge Gateway
 
-[Version](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FSOURAT%2FWEB-SHIELD%2Freleases)
-[Web-Shield CI](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FSOURAT%2FWEB-SHIELD%2Factions%2Fworkflows%2Fci.yml)
-[Node.js](https://www.google.com/search?q=https%3A%2F%2Fnodejs.org%2F)
-[Databases](https://www.google.com/search?q=docs%2FIMPLEMENTATION_GUIDE.md%232-choose-your-storage-mode)
-[](#-key-capabilities)
+[![Version](https://img.shields.io/badge/version-2.2.0-blue)](https://github.com/SOURAT/WEB-SHIELD/releases)
+[![Web-Shield CI](https://github.com/SOURAT/WEB-SHIELD/actions/workflows/ci.yml/badge.svg)](https://github.com/SOURAT/WEB-SHIELD/actions/workflows/ci.yml)
+[![Node.js](https://img.shields.io/badge/node-%3E%3D18-339933)](https://nodejs.org/)
+[![Databases](https://img.shields.io/badge/db-MySQL%20%7C%20PostgreSQL%20%7C%20SQLite-informational)](docs/IMPLEMENTATION_GUIDE.md#2-choose-your-storage-mode)
 
 *Drop Web-Shield in front of any web app or API — Node.js, Next.js, Python, Go, PHP, Ruby, Java, or Docker — for edge security, multi-upstream routing, auto-HTTPS, caching, rate limiting, and live observability with zero vendor lock-in.*
 
@@ -14,7 +13,7 @@
 [Attacks Prevented](#-attacks-web-shield-prevents) ·
 [Capabilities](#-key-capabilities) ·
 [Databases](#-supported-databases) ·
-[Implementation Guide](https://www.google.com/search?q=docs%2FIMPLEMENTATION_GUIDE.md)
+[Implementation Guide](docs/IMPLEMENTATION_GUIDE.md)
 
 
 ---
@@ -118,9 +117,9 @@ npm test
 
 ## 📚 Documentation
 
-- 📘 **[Implementation Guide](https://www.google.com/search?q=docs%2FIMPLEMENTATION_GUIDE.md)** — Step-by-step guide to placing Web-Shield in front of any stack (Node/Next.js, Python, Go, PHP, Docker), choosing a database, Auto-HTTPS (ACME) vs Cloudflare, WAF audit-to-block rollout, Redis clustering, alerts, Grafana, and `nftables`.
-- 🐳 **[Docker \& Cloudflare Tunnel Guide](https://www.google.com/search?q=docs%2FDEPLOY.md)** — Production deployment with Docker Compose and Cloudflare Tunnel.
-- 🧠 **[Technical Decisions](https://www.google.com/search?q=docs%2FTECHNICAL_DECISIONS.md)** — Architecture and security rationale behind Web-Shield.
+- 📘 **[Implementation Guide](docs/IMPLEMENTATION_GUIDE.md)** — Step-by-step guide to placing Web-Shield in front of any stack (Node/Next.js, Python, Go, PHP, Docker), choosing a database, Auto-HTTPS (ACME) vs Cloudflare, WAF audit-to-block rollout, Redis clustering, alerts, Grafana, and `nftables`.
+- 🐳 **[Docker \& Cloudflare Tunnel Guide](docs/DEPLOY.md)** — Production deployment with Docker Compose and Cloudflare Tunnel.
+- 🧠 **[Technical Decisions](docs/TECHNICAL_DECISIONS.md)** — Architecture and security rationale behind Web-Shield.
 
 ---
 
@@ -130,19 +129,25 @@ npm test
 server.js                     # Core HTTP/HTTPS/HTTP2/WS gateway & Admin API
 modules/
   acmeClient.js               # Zero-dependency RFC 8555 ACME v2 HTTP-01 auto-TLS client
+  accountKey.js               # Privacy-preserving per-account keys for strict rate limits
+  adminApi.js / adminGuard.js # Admin API (scoped keys) and admin brute-force lockout
   alerts.js                   # Discord / Slack / JSON webhook alerting with cooldowns
-  botProtection.js            # SHA-256 PoW challenge, Turnstile, signed clearance cookies
+  botChallenge.js             # SHA-256 PoW challenge, form tokens, signed clearance cookies
   cache.js                    # Bounded LRU response cache with gzip/br & ETag/304
   clusterBus.js               # Redis/Valkey RESP2 Pub/Sub sync across gateway nodes
   configValidator.js          # Strict schema validation for startup & hot reload
+  crawlerVerifier.js          # Forward-confirmed reverse-DNS check for Googlebot/Bingbot
+  ipBlocklist.js              # RAM blocklist with DB persistence and escalating bans
   metricsExport.js            # Prometheus text exposition (/_shield/metrics)
   rateLimiter.js              # Tiered IP + per-account rate limiting
   rateStore.js                # Local RAM & distributed Redis/Valkey RESP2 rate counters
   router.js                   # Multi-host/path routing, canary weights, failover, health checks
   storage.js                  # MySQL, PostgreSQL, SQLite (native + WASM), and Memory adapters
-  waf.js                      # Layered WAF rules, audit mode, per-route overrides
+  turnstile.js                # Cloudflare Turnstile verification for selected routes
+  wafGuard.js                 # Layered WAF rules, audit mode, per-route overrides
+  wsProxy.js                  # WebSocket proxy with the same gates as HTTP traffic
 admin-ui/                     # React + Vite Admin Dashboard (pre-built in admin-ui/dist)
 deploy/                       # Grafana dashboard JSON, Prometheus scrape config, Linux nftables
 .github/workflows/ci.yml      # GitHub Actions CI (Node 18/20/22, UI build, MariaDB+PG+SQLite E2E)
-tests/                        # 84 automated tests + multi-DB CI smoke suite
+tests/                        # Automated tests (unit, security regressions, local-CA ACME, WebSocket) + multi-DB CI smoke suite
 ```

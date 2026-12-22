@@ -7,7 +7,7 @@
     "maxSockets": 256
   },
   "upstreams": [],
-  "trustProxy": 1,
+  "trustProxy": false,
   "trustProxyHeader": "cf-connecting-ip",
   "errorFormat": "default",
   "maxBodyBytes": 131072,
@@ -80,7 +80,6 @@
   "waf": {
     "enabled": true,
     "strikesBeforeBan": 10,
-    "maxInspectBytes": 131072,
     "bodyExemptPaths": []
   },
   "admin": {

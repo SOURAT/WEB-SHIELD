@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node server.js",
     "demo": "node demo-upstream.js",
-    "test": "node --test tests/web-shield.test.mjs tests/patches.test.mjs tests/fixes.test.mjs tests/deploy.test.mjs tests/bypass.test.mjs tests/security-fixes.test.mjs tests/multi-project.test.mjs tests/edge-readiness.test.mjs tests/polish-v22.test.mjs tests/ci-observability.test.mjs"
+    "test": "node --test tests/web-shield.test.mjs tests/patches.test.mjs tests/fixes.test.mjs tests/deploy.test.mjs tests/bypass.test.mjs tests/security-fixes.test.mjs tests/multi-project.test.mjs tests/edge-readiness.test.mjs tests/polish-v22.test.mjs tests/ci-observability.test.mjs tests/review-fixes.test.mjs tests/e2e.test.mjs"
   },
   "dependencies": {
     "mysql2": "^3.11.0"

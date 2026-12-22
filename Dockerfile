@@ -11,6 +11,8 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY package.json server.js config.json schema.sql ./
 COPY modules ./modules
 COPY public ./public
+# Pre-built React dashboard (run `npm run build` in admin-ui/ first); the plain page in public/ is the fallback.
+COPY admin-ui/dist ./admin-ui/dist
 # Run as the unprivileged "node" user that ships with the image.
 USER node
 EXPOSE 8080

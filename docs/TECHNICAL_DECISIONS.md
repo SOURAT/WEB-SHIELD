@@ -73,3 +73,12 @@ Account keys also cover `senderEmail` (contact form) and `challengeToken` (MFA s
 ## Earlier hardening (v1.1.0)
 Trusted-proxy XFF parsing from the right, mandatory secrets, safe caching rules, admin lockout, upstream keep-alive,
 timeouts, retries for idempotent methods only, event throttling, retention, purge race fix.
+
+## Security review changes (Dec 2026)
+
+- **WebSocket tunnel opens only after `101`.** The proxy buffers the upstream reply and only then pipes bytes both ways. A backend that ignores `Upgrade` used to turn the socket into an unfiltered tunnel.
+- **Cache key = path (case kept) + query + host (+ origin).** Per-route `ignorePathCase` opts back in to case folding.
+- **WAF scans whole bodies and decoded JSON.** Body size is bounded by `maxBodyBytes`, not by a partial scan, because a scan cap can be bypassed with padding. JSON strings are decoded first so `\u003c` is seen as `<`. The WAF is still signature based; keep parameterised queries and output escaping in the application.
+- **`trustProxy` defaults to `false`.**
+- **ACME:** issuance runs at startup when no usable certificate exists, the server can start without a certificate, polling waits up to two minutes and fails loudly, `badNonce` is retried, and the account key persists next to the certificate.
+- **Redis must be private.** Any client that can publish to the cluster channel can ban IPs on every node.

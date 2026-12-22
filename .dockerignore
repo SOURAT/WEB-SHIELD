@@ -6,7 +6,8 @@ npm-debug.log
 .env.*
 !.env.example
 config.api.json
-admin-ui
+admin-ui/*
+!admin-ui/dist
 tests
 docs
 *.zip

@@ -1,0 +1,1144 @@
+diff --git a/.dockerignore b/.dockerignore
+index 5844c32..852152b 100644
+--- a/.dockerignore
++++ b/.dockerignore
+@@ -6,7 +6,8 @@ npm-debug.log
+ .env.*
+ !.env.example
+ config.api.json
+-admin-ui
++admin-ui/*
++!admin-ui/dist
+ tests
+ docs
+ *.zip
+diff --git a/Dockerfile b/Dockerfile
+index 72cef67..499918e 100644
+--- a/Dockerfile
++++ b/Dockerfile
+@@ -11,6 +11,8 @@ COPY --from=deps /app/node_modules ./node_modules
+ COPY package.json server.js config.json schema.sql ./
+ COPY modules ./modules
+ COPY public ./public
++# Pre-built React dashboard (run `npm run build` in admin-ui/ first); the plain page in public/ is the fallback.
++COPY admin-ui/dist ./admin-ui/dist
+ # Run as the unprivileged "node" user that ships with the image.
+ USER node
+ EXPOSE 8080
+diff --git a/README.md b/README.md
+index 2308847..6985f96 100644
+--- a/README.md
++++ b/README.md
+@@ -2,11 +2,10 @@
+ 
+ ### Independent, Self-Hosted Reverse Proxy, WAF, Bot-Defense & Edge Gateway
+ 
+-[Version](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FSOURAT%2FWEB-SHIELD%2Freleases)
+-[Web-Shield CI](https://www.google.com/search?q=https%3A%2F%2Fgithub.com%2FSOURAT%2FWEB-SHIELD%2Factions%2Fworkflows%2Fci.yml)
+-[Node.js](https://www.google.com/search?q=https%3A%2F%2Fnodejs.org%2F)
+-[Databases](https://www.google.com/search?q=docs%2FIMPLEMENTATION_GUIDE.md%232-choose-your-storage-mode)
+-[](#-key-capabilities)
++[![Version](https://img.shields.io/badge/version-2.2.0-blue)](https://github.com/SOURAT/WEB-SHIELD/releases)
++[![Web-Shield CI](https://github.com/SOURAT/WEB-SHIELD/actions/workflows/ci.yml/badge.svg)](https://github.com/SOURAT/WEB-SHIELD/actions/workflows/ci.yml)
++[![Node.js](https://img.shields.io/badge/node-%3E%3D18-339933)](https://nodejs.org/)
++[![Databases](https://img.shields.io/badge/db-MySQL%20%7C%20PostgreSQL%20%7C%20SQLite-informational)](docs/IMPLEMENTATION_GUIDE.md#2-choose-your-storage-mode)
+ 
+ *Drop Web-Shield in front of any web app or API — Node.js, Next.js, Python, Go, PHP, Ruby, Java, or Docker — for edge security, multi-upstream routing, auto-HTTPS, caching, rate limiting, and live observability with zero vendor lock-in.*
+ 
+@@ -14,7 +13,7 @@
+ [Attacks Prevented](#-attacks-web-shield-prevents) ·
+ [Capabilities](#-key-capabilities) ·
+ [Databases](#-supported-databases) ·
+-[Implementation Guide](https://www.google.com/search?q=docs%2FIMPLEMENTATION_GUIDE.md)
++[Implementation Guide](docs/IMPLEMENTATION_GUIDE.md)
+ 
+ 
+ ---
+@@ -118,9 +117,9 @@ npm test
+ 
+ ## 📚 Documentation
+ 
+-- 📘 **[Implementation Guide](https://www.google.com/search?q=docs%2FIMPLEMENTATION_GUIDE.md)** — Step-by-step guide to placing Web-Shield in front of any stack (Node/Next.js, Python, Go, PHP, Docker), choosing a database, Auto-HTTPS (ACME) vs Cloudflare, WAF audit-to-block rollout, Redis clustering, alerts, Grafana, and `nftables`.
+-- 🐳 **[Docker \& Cloudflare Tunnel Guide](https://www.google.com/search?q=docs%2FDEPLOY.md)** — Production deployment with Docker Compose and Cloudflare Tunnel.
+-- 🧠 **[Technical Decisions](https://www.google.com/search?q=docs%2FTECHNICAL_DECISIONS.md)** — Architecture and security rationale behind Web-Shield.
++- 📘 **[Implementation Guide](docs/IMPLEMENTATION_GUIDE.md)** — Step-by-step guide to placing Web-Shield in front of any stack (Node/Next.js, Python, Go, PHP, Docker), choosing a database, Auto-HTTPS (ACME) vs Cloudflare, WAF audit-to-block rollout, Redis clustering, alerts, Grafana, and `nftables`.
++- 🐳 **[Docker \& Cloudflare Tunnel Guide](docs/DEPLOY.md)** — Production deployment with Docker Compose and Cloudflare Tunnel.
++- 🧠 **[Technical Decisions](docs/TECHNICAL_DECISIONS.md)** — Architecture and security rationale behind Web-Shield.
+ 
+ ---
+ 
+@@ -130,19 +129,25 @@ npm test
+ server.js                     # Core HTTP/HTTPS/HTTP2/WS gateway & Admin API
+ modules/
+   acmeClient.js               # Zero-dependency RFC 8555 ACME v2 HTTP-01 auto-TLS client
++  accountKey.js               # Privacy-preserving per-account keys for strict rate limits
++  adminApi.js / adminGuard.js # Admin API (scoped keys) and admin brute-force lockout
+   alerts.js                   # Discord / Slack / JSON webhook alerting with cooldowns
+-  botProtection.js            # SHA-256 PoW challenge, Turnstile, signed clearance cookies
++  botChallenge.js             # SHA-256 PoW challenge, form tokens, signed clearance cookies
+   cache.js                    # Bounded LRU response cache with gzip/br & ETag/304
+   clusterBus.js               # Redis/Valkey RESP2 Pub/Sub sync across gateway nodes
+   configValidator.js          # Strict schema validation for startup & hot reload
++  crawlerVerifier.js          # Forward-confirmed reverse-DNS check for Googlebot/Bingbot
++  ipBlocklist.js              # RAM blocklist with DB persistence and escalating bans
+   metricsExport.js            # Prometheus text exposition (/_shield/metrics)
+   rateLimiter.js              # Tiered IP + per-account rate limiting
+   rateStore.js                # Local RAM & distributed Redis/Valkey RESP2 rate counters
+   router.js                   # Multi-host/path routing, canary weights, failover, health checks
+   storage.js                  # MySQL, PostgreSQL, SQLite (native + WASM), and Memory adapters
+-  waf.js                      # Layered WAF rules, audit mode, per-route overrides
++  turnstile.js                # Cloudflare Turnstile verification for selected routes
++  wafGuard.js                 # Layered WAF rules, audit mode, per-route overrides
++  wsProxy.js                  # WebSocket proxy with the same gates as HTTP traffic
+ admin-ui/                     # React + Vite Admin Dashboard (pre-built in admin-ui/dist)
+ deploy/                       # Grafana dashboard JSON, Prometheus scrape config, Linux nftables
+ .github/workflows/ci.yml      # GitHub Actions CI (Node 18/20/22, UI build, MariaDB+PG+SQLite E2E)
+-tests/                        # 84 automated tests + multi-DB CI smoke suite
++tests/                        # Automated tests (unit, security regressions, local-CA ACME, WebSocket) + multi-DB CI smoke suite
+ ```
+diff --git a/config.json b/config.json
+index 6371b79..b0bae8e 100644
+--- a/config.json
++++ b/config.json
+@@ -7,7 +7,7 @@
+     "maxSockets": 256
+   },
+   "upstreams": [],
+-  "trustProxy": 1,
++  "trustProxy": false,
+   "trustProxyHeader": "cf-connecting-ip",
+   "errorFormat": "default",
+   "maxBodyBytes": 131072,
+@@ -80,7 +80,6 @@
+   "waf": {
+     "enabled": true,
+     "strikesBeforeBan": 10,
+-    "maxInspectBytes": 131072,
+     "bodyExemptPaths": []
+   },
+   "admin": {
+diff --git a/docs/DEPLOY.md b/docs/DEPLOY.md
+index e0708d0..a178883 100644
+--- a/docs/DEPLOY.md
++++ b/docs/DEPLOY.md
+@@ -52,7 +52,7 @@ Generate secrets with: `node -e "console.log(require('crypto').randomBytes(32).t
+ | `admin.allowedIps` | **Your own public IP** plus `127.0.0.1` and the Docker range `172.16.0.0/12` (so your backend can call `/_shield/purge`). Everyone else gets a 404 for `/_shield/ui`, `/_shield/api/*`, `/_shield/purge`. |
+ | `trustProxy` / `trustProxyHeader` | `1` and `cf-connecting-ip`. Safe because the only way to reach the shield is the tunnel. Do not publish port 8080. |
+ 
+-`cacheRoutes` must list only public GET routes that return the same data to everyone.
++`cacheRoutes` must list only public GET routes that return the same data to everyone. Cache keys include the request host and the exact path case. Add `"ignorePathCase": true` to a route only if your backend treats `/File` and `/file` as the same page.
+ 
+ ### Event mode (hackathon / many users on one college network)
+ `config.event.example.json` is `config.api.example.json` tuned for a shared network: per-IP limit 900/min (a whole lab
+diff --git a/docs/IMPLEMENTATION_GUIDE.md b/docs/IMPLEMENTATION_GUIDE.md
+index 0b34b91..dbc76c8 100644
+--- a/docs/IMPLEMENTATION_GUIDE.md
++++ b/docs/IMPLEMENTATION_GUIDE.md
+@@ -142,26 +142,26 @@ Best when running directly on a VPS with ports 80 and 443 open:
+   "trustProxy": false,
+   "tls": {
+     "enabled": true,
+-    "httpRedirectPort": 80,
++    "redirectHttpPort": 80,
++    "acmeWebroot": "./certs/acme-webroot",
+     "certPath": "./certs/fullchain.pem",
+     "keyPath": "./certs/privkey.pem",
+     "acme": {
+       "enabled": true,
+       "email": "ops@example.com",
+       "domains": ["example.com", "api.example.com"],
+-      "storageDir": "./certs/acme",
+       "staging": false
+     }
+   }
+ }
+ ```
+-Web-Shield automatically serves HTTP-01 challenges on port 80, redirects other HTTP traffic with `308 Permanent Redirect`, provisions/renews certificates, and hot-reloads them with zero dropped connections.
++Port 80 must be reachable from the internet and each domain's DNS must point at this server (Let's Encrypt connects to it). Start with `"staging": true` to avoid production rate limits (staging certificates are not trusted by browsers). The account key is saved next to `certPath`. Web-Shield serves HTTP-01 challenges from `acmeWebroot` on port 80, redirects other HTTP traffic with `308 Permanent Redirect`, provisions/renews certificates, and hot-reloads them with zero dropped connections.
+ 
+ ### Mode 2: Existing Certificates (Certbot / Manual)
+ Set `SHIELD_TLS_CERT` and `SHIELD_TLS_KEY` (or `tls.certPath` / `tls.keyPath`). Web-Shield watches the cert files and hot-reloads them automatically when Certbot renews.
+ 
+ ### Mode 3: Behind Cloudflare Tunnel / Cloud Load Balancer
+-Keep `tls.enabled: false` and set `trustProxy` to the exact header your edge sets (e.g., `"cf-connecting-ip"` for Cloudflare or `"x-forwarded-for"` behind an ALB/Nginx), with `trustedProxies` restricted to your proxy's CIDR/IPs. See `docs/DEPLOY.md` for the full Cloudflare Tunnel Docker Compose setup.
++Keep `tls.enabled: false` and set `trustProxy` to the number of proxies in front of Web-Shield (`1` for a single Cloudflare Tunnel, ALB or Nginx) and, for Cloudflare, `trustProxyHeader` to `"cf-connecting-ip"`. The default is `false`: forwarded headers are ignored, so a visitor cannot fake their IP. Only turn it on when Web-Shield is reachable *only* through your proxy. See `docs/DEPLOY.md` for the full Cloudflare Tunnel Docker Compose setup.
+ 
+ ---
+ 
+diff --git a/docs/TECHNICAL_DECISIONS.md b/docs/TECHNICAL_DECISIONS.md
+index 0204d68..1e6520e 100644
+--- a/docs/TECHNICAL_DECISIONS.md
++++ b/docs/TECHNICAL_DECISIONS.md
+@@ -73,3 +73,12 @@ Account keys also cover `senderEmail` (contact form) and `challengeToken` (MFA s
+ ## Earlier hardening (v1.1.0)
+ Trusted-proxy XFF parsing from the right, mandatory secrets, safe caching rules, admin lockout, upstream keep-alive,
+ timeouts, retries for idempotent methods only, event throttling, retention, purge race fix.
++
++## Security review changes (Dec 2026)
++
++- **WebSocket tunnel opens only after `101`.** The proxy buffers the upstream reply and only then pipes bytes both ways. A backend that ignores `Upgrade` used to turn the socket into an unfiltered tunnel.
++- **Cache key = path (case kept) + query + host (+ origin).** Per-route `ignorePathCase` opts back in to case folding.
++- **WAF scans whole bodies and decoded JSON.** Body size is bounded by `maxBodyBytes`, not by a partial scan, because a scan cap can be bypassed with padding. JSON strings are decoded first so `\u003c` is seen as `<`. The WAF is still signature based; keep parameterised queries and output escaping in the application.
++- **`trustProxy` defaults to `false`.**
++- **ACME:** issuance runs at startup when no usable certificate exists, the server can start without a certificate, polling waits up to two minutes and fails loudly, `badNonce` is retried, and the account key persists next to the certificate.
++- **Redis must be private.** Any client that can publish to the cluster channel can ban IPs on every node.
+diff --git a/load-test.mjs.js b/load-test.mjs
+similarity index 100%
+rename from load-test.mjs.js
+rename to load-test.mjs
+diff --git a/modules/acmeClient.js b/modules/acmeClient.js
+index 7a37130..6fdb569 100644
+--- a/modules/acmeClient.js
++++ b/modules/acmeClient.js
+@@ -118,6 +118,9 @@ export class AcmeManager {
+     checkIntervalMs = 12 * 60 * 60_000,
+     rejectUnauthorized = true,
+     onCertificateRenewed = null,
++    accountKeyPath = null,
++    pollIntervalMs = 1000,
++    pollTimeoutMs = 120_000,
+   } = {}) {
+     this.domains = (Array.isArray(domains) ? domains : [domains]).filter(Boolean).map(String);
+     this.email = String(email || '');
+@@ -131,11 +134,38 @@ export class AcmeManager {
+     this.rejectUnauthorized = rejectUnauthorized !== false;
+     this.onCertificateRenewed = onCertificateRenewed;
+     this.timer = null;
+-
+-    // Ephemeral or loaded ES256 ACME account key
+-    const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
++    this.running = null;
++    this.pollIntervalMs = Math.max(10, Number(pollIntervalMs) || 1000);
++    this.pollTimeoutMs = Math.max(1000, Number(pollTimeoutMs) || 120_000);
++
++    // The account key is kept on disk next to the certificate. A fresh key on every start would
++    // register a new CA account each time, which runs into Let's Encrypt's accounts-per-IP limit.
++    this.accountKeyPath = accountKeyPath
++      ? path.resolve(accountKeyPath)
++      : this.certPath
++        ? path.join(path.dirname(this.certPath), 'acme-account.key')
++        : null;
++    let privateKey = null;
++    try {
++      if (this.accountKeyPath && fs.existsSync(this.accountKeyPath)) {
++        privateKey = crypto.createPrivateKey(fs.readFileSync(this.accountKeyPath));
++      }
++    } catch {
++      privateKey = null;
++    }
++    if (!privateKey) {
++      privateKey = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey;
++      if (this.accountKeyPath) {
++        try {
++          fs.mkdirSync(path.dirname(this.accountKeyPath), { recursive: true });
++          fs.writeFileSync(this.accountKeyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
++        } catch {
++          // read-only location: fall back to an in-memory account key
++        }
++      }
++    }
+     this.accountKey = privateKey;
+-    const jwk = publicKey.export({ format: 'jwk' });
++    const jwk = crypto.createPublicKey(privateKey).export({ format: 'jwk' });
+     this.jwk = { crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y };
+     this.thumbprint = base64url(
+       crypto
+@@ -160,7 +190,26 @@ export class AcmeManager {
+     }
+   }
+ 
+-  async _signedPost(url, payload, { useJwk = false } = {}) {
++  async _signedPost(url, payload, opts = {}) {
++    let res;
++    for (let attempt = 0; attempt < 3; attempt++) {
++      res = await this._signedPostOnce(url, payload, opts);
++      if (res.status !== 400 || res.json?.type !== 'urn:ietf:params:acme:error:badNonce') break;
++    }
++    return res;
++  }
++
++  async _poll(url, done) {
++    const deadline = Date.now() + this.pollTimeoutMs;
++    for (;;) {
++      const res = await this._signedPost(url, null);
++      if (res.json && done(res.json)) return res;
++      if (Date.now() > deadline) throw new Error(`ACME timed out waiting on ${url}`);
++      await new Promise((r) => setTimeout(r, this.pollIntervalMs));
++    }
++  }
++
++  async _signedPostOnce(url, payload, { useJwk = false } = {}) {
+     if (!this.nonce && this.directory?.newNonce) {
+       const r = await httpJsonRequest(this.directory.newNonce, {
+         method: 'HEAD',
+@@ -197,7 +246,17 @@ export class AcmeManager {
+     return res;
+   }
+ 
+-  async issueOrRenew({ force = false } = {}) {
++  // One issuance at a time: the timer, startup and manual calls must not race on the challenge dir.
++  issueOrRenew(opts = {}) {
++    if (!this.running) {
++      this.running = this._issueOrRenew(opts).finally(() => {
++        this.running = null;
++      });
++    }
++    return this.running;
++  }
++
++  async _issueOrRenew({ force = false } = {}) {
+     if (!force && !this.needsRenewal()) return { renewed: false };
+     if (this.domains.length === 0) throw new Error('ACME requires at least one domain');
+     if (!this.acmeWebroot) throw new Error('ACME HTTP-01 requires acmeWebroot');
+@@ -244,19 +303,16 @@ export class AcmeManager {
+         const httpChallenge = (authzRes.json?.challenges || []).find((c) => c.type === 'http-01');
+         if (!httpChallenge) throw new Error('ACME server did not offer http-01 challenge');
+ 
++        // The token comes from the CA; never let it choose a path.
++        if (!/^[A-Za-z0-9_-]{1,256}$/.test(String(httpChallenge.token))) throw new Error('ACME server sent an invalid challenge token');
+         const tokenFile = path.join(challengeDir, httpChallenge.token);
+         fs.writeFileSync(tokenFile, `${httpChallenge.token}.${this.thumbprint}`, 'utf8');
+         writtenFiles.push(tokenFile);
+ 
+         await this._signedPost(httpChallenge.url, {});
+ 
+-        // Poll authorization until valid
+-        for (let i = 0; i < 15; i++) {
+-          const check = await this._signedPost(authzUrl, null);
+-          if (check.json?.status === 'valid') break;
+-          if (check.json?.status === 'invalid') throw new Error('ACME HTTP-01 challenge failed validation');
+-          await new Promise((r) => setTimeout(r, 150));
+-        }
++        const done = await this._poll(authzUrl, (j) => j.status === 'valid' || j.status === 'invalid');
++        if (done.json.status !== 'valid') throw new Error('ACME HTTP-01 challenge failed validation');
+       }
+     } finally {
+       for (const f of writtenFiles) {
+@@ -277,11 +333,9 @@ export class AcmeManager {
+     }
+     order = finRes.json || order;
+ 
+-    for (let i = 0; i < 15 && !order.certificate && orderUrl; i++) {
+-      const poll = await this._signedPost(orderUrl, null);
+-      if (poll.json) order = poll.json;
+-      if (order.certificate) break;
+-      await new Promise((r) => setTimeout(r, 150));
++    if (!order.certificate && orderUrl) {
++      const polled = await this._poll(orderUrl, (j) => Boolean(j.certificate) || j.status === 'invalid');
++      order = polled.json;
+     }
+ 
+     if (!order.certificate) throw new Error('ACME order did not yield a certificate URL');
+@@ -298,8 +352,14 @@ export class AcmeManager {
+     if (this.certPath && this.keyPath) {
+       fs.mkdirSync(path.dirname(this.certPath), { recursive: true });
+       fs.mkdirSync(path.dirname(this.keyPath), { recursive: true });
+-      fs.writeFileSync(this.keyPath, keyPem, { mode: 0o600 });
+-      fs.writeFileSync(this.certPath, certPem, { mode: 0o644 });
++      // Write both next to their targets first, then rename, so a crash cannot leave a new key
++      // beside an old certificate.
++      const tmpKey = `${this.keyPath}.${process.pid}.tmp`;
++      const tmpCert = `${this.certPath}.${process.pid}.tmp`;
++      fs.writeFileSync(tmpKey, keyPem, { mode: 0o600 });
++      fs.writeFileSync(tmpCert, certPem, { mode: 0o644 });
++      fs.renameSync(tmpKey, this.keyPath);
++      fs.renameSync(tmpCert, this.certPath);
+     }
+ 
+     if (typeof this.onCertificateRenewed === 'function') {
+@@ -311,6 +371,11 @@ export class AcmeManager {
+ 
+   start() {
+     if (this.timer) return;
++    // Issue right away when there is no usable certificate; waiting a full interval would leave a
++    // fresh install without HTTPS for 12 hours.
++    if (this.needsRenewal()) {
++      this.issueOrRenew().catch((err) => console.error('[web-shield] ACME issuance failed:', err.message));
++    }
+     this.timer = setInterval(() => {
+       this.issueOrRenew().catch((err) => console.error('[web-shield] ACME renewal failed:', err.message));
+     }, this.checkIntervalMs);
+diff --git a/modules/adminApi.js b/modules/adminApi.js
+index 1ba4e20..331ce53 100644
+--- a/modules/adminApi.js
++++ b/modules/adminApi.js
+@@ -200,7 +200,7 @@ export async function handleAdminApi({
+   // GET /_shield/api/events
+   if (req.method === 'GET' && pathname === '/_shield/api/events') {
+     const limit = Math.min(200, Math.max(1, Number(url.searchParams.get('limit') || 50)));
+-    const items = await blocklist.recentEvents(limit);
++    const items = await blocklist.getEvents(limit);
+     return sendJson(res, 200, { items });
+   }
+ 
+diff --git a/modules/storage.js b/modules/storage.js
+index 79d8933..320c3eb 100644
+--- a/modules/storage.js
++++ b/modules/storage.js
+@@ -209,7 +209,10 @@ export class PostgresStorage {
+   }
+ 
+   async ensureSchema() {
++    // One query string runs as one transaction, so the lock serialises replicas booting together
++    // (concurrent CREATE TABLE IF NOT EXISTS can still fail in PostgreSQL).
+     await this.pool.query(`
++      SELECT pg_advisory_xact_lock(hashtext('web-shield:schema'));
+       CREATE TABLE IF NOT EXISTS blocked_ips (
+         ip          VARCHAR(45) PRIMARY KEY,
+         reason      VARCHAR(100) NOT NULL,
+diff --git a/modules/wafGuard.js b/modules/wafGuard.js
+index 2aa0135..aed70fa 100644
+--- a/modules/wafGuard.js
++++ b/modules/wafGuard.js
+@@ -9,14 +9,16 @@ import { routeMatches } from './routeMatch.js';
+ 
+ const PROBE_PATTERNS = [
+   // Catches both `UNION SELECT` and MySQL comment-obfuscated `UNION/**/ALL/**/SELECT`
+-  { name: 'sqli_union_select', category: 'sqli', regex: /\bunion(?:\s|\/\*[\s\S]*?\*\/)+(?:all(?:\s|\/\*[\s\S]*?\*\/)+)?select\b/i },
+-  { name: 'sqli_tautology', category: 'sqli', regex: /(?:'|")\s*(?:or|and)\s+(?:'?\d+'?\s*=\s*'?\d+'?|true)\s*(?:--|#|\/\*)/i },
+-  { name: 'sqli_timing', category: 'sqli', regex: /\b(?:sleep|benchmark)\s*\(\s*\d+/i },
++  { name: 'sqli_union_select', category: 'sqli', regex: /\bunion\s+(?:all\s+)?select\b/i },
++  { name: 'sqli_tautology', category: 'sqli', regex: /['"]\s*(?:or|and)\s+['"]?\w+['"]?\s*(?:=|<|>|\blike\b)\s*['"]?\w+|['"]\s*(?:or|and)\s+true\b/i },
++  // A quote followed straight by a comment marker is how the rest of the query gets cut off.
++  { name: 'sqli_comment_terminator', category: 'sqli', regex: /['"]\s*(?:--|#|;\s*--)|;\s*(?:drop|select|insert|update|delete)\s/i },
++  { name: 'sqli_timing', category: 'sqli', regex: /\b(?:sleep|benchmark|pg_sleep)\s*\(\s*\d+|\bwaitfor\s+delay\b/i },
+   { name: 'sqli_schema_enum', category: 'sqli', regex: /\binformation_schema\b|\bload_file\s*\(|\binto\s+(?:out|dump)file\b/i },
+-  { name: 'xss_probe', category: 'xss', regex: /<\s*script\b|javascript\s*:|\bon(?:error|load|mouseover|focus)\s*=/i },
++  { name: 'xss_probe', category: 'xss', regex: /<\s*script\b|javascript\s*:|\bon(?:error|load|mouseover|mouseenter|focus|blur|click|toggle|input|change|submit|start|animationstart|pointerover|begin)\s*=/i },
+   { name: 'cmd_injection', category: 'cmdi', regex: /(?:;|\||&&)\s*(?:cat|ls|id|whoami|wget|curl|nc|bash|sh)\s+(?:\/etc\/|-[a-z]|http)/i },
+   { name: 'log4shell_probe', category: 'log4shell', regex: /\$\{(?:jndi|lower|upper|env):[^}]{1,200}\}/i },
+-  { name: 'path_traversal', category: 'traversal', regex: /(?:^|[\\/])\.\.(?:[\\/]|$)|\/etc\/passwd\b/i },
++  { name: 'path_traversal', category: 'traversal', regex: /(?:^|[\\/=\s\"'&;,])\.\.(?:[\\/]|$)|\/etc\/passwd\b/i },
+   { name: 'scanner_probe', category: 'scanner', regex: /^\/(?:\.env|\.git\/|wp-login\.php|wp-admin|phpmyadmin|xmlrpc\.php)/i },
+ ];
+ 
+@@ -24,7 +26,43 @@ const INSPECTED_HEADER_NAMES = ['user-agent', 'referer', 'x-forwarded-host', 'co
+ 
+ const DEFAULT_MAX_TRACKED = 50_000;
+ const DEFAULT_STRIKE_WINDOW_MS = 3_600_000;
+-const DEFAULT_MAX_INSPECT_BYTES = 131_072; // 128 KB slice cap so large bodies never stall the event loop
++// Replaces /* ... */ comments with a space. Linear time, unlike matching them inside a rule regex.
++function stripSqlComments(text) {
++  let out = '';
++  let from = 0;
++  for (;;) {
++    const open = text.indexOf('/*', from);
++    const close = open === -1 ? -1 : text.indexOf('*/', open + 2);
++    if (close === -1) return out + text.slice(from);
++    out += `${text.slice(from, open)} `;
++    from = close + 2;
++  }
++}
++
++// Every key and string a JSON parser would hand the backend, with \uXXXX escapes resolved.
++function jsonStrings(text) {
++  const trimmed = text.replace(/^\uFEFF/, '').trimStart();
++  if (!/^[[{"]/.test(trimmed)) return '';
++  let root;
++  try {
++    root = JSON.parse(trimmed);
++  } catch {
++    return '';
++  }
++  const found = [];
++  const stack = [root];
++  while (stack.length) {
++    const value = stack.pop();
++    if (typeof value === 'string') found.push(value);
++    else if (value && typeof value === 'object') {
++      for (const [key, child] of Object.entries(value)) {
++        found.push(key);
++        stack.push(child);
++      }
++    }
++  }
++  return found.join('\n');
++}
+ 
+ export class WAFGuard {
+   constructor({
+@@ -33,7 +71,6 @@ export class WAFGuard {
+     strikesBeforeBan = 3,
+     maxTracked = DEFAULT_MAX_TRACKED,
+     strikeWindowMs = DEFAULT_STRIKE_WINDOW_MS,
+-    maxInspectBytes = DEFAULT_MAX_INSPECT_BYTES,
+     inspectHeaders = true,
+     routeOverrides = [],
+   } = {}) {
+@@ -42,7 +79,6 @@ export class WAFGuard {
+     this.strikesBeforeBan = Math.max(1, Number(strikesBeforeBan) || 3);
+     this.maxTracked = Math.max(100, Number(maxTracked) || DEFAULT_MAX_TRACKED);
+     this.strikeWindowMs = Math.max(1000, Number(strikeWindowMs) || DEFAULT_STRIKE_WINDOW_MS);
+-    this.maxInspectBytes = Math.max(1024, Number(maxInspectBytes) || DEFAULT_MAX_INSPECT_BYTES);
+     this.inspectHeaders = inspectHeaders !== false;
+     this.routeOverrides = this._normalizeOverrides(routeOverrides);
+     this.strikes = new Map(); // ip -> { count, lastSeen }
+@@ -65,13 +101,12 @@ export class WAFGuard {
+       }));
+   }
+ 
+-  configure({ enabled, mode, strikesBeforeBan, maxInspectBytes, inspectHeaders, routeOverrides } = {}) {
++  configure({ enabled, mode, strikesBeforeBan, inspectHeaders, routeOverrides } = {}) {
+     if (enabled !== undefined) this.enabled = Boolean(enabled);
+     if (mode !== undefined && ['block', 'audit', 'off'].includes(String(mode).toLowerCase())) {
+       this.mode = String(mode).toLowerCase();
+     }
+     if (strikesBeforeBan !== undefined) this.strikesBeforeBan = Math.max(1, Number(strikesBeforeBan) || 3);
+-    if (maxInspectBytes !== undefined) this.maxInspectBytes = Math.max(1024, Number(maxInspectBytes) || DEFAULT_MAX_INSPECT_BYTES);
+     if (inspectHeaders !== undefined) this.inspectHeaders = Boolean(inspectHeaders);
+     if (routeOverrides !== undefined) this.routeOverrides = this._normalizeOverrides(routeOverrides);
+   }
+@@ -130,13 +165,11 @@ export class WAFGuard {
+       ? [rawQuery, this.safeDecode(rawQuery, true)]
+       : [];
+ 
+-    const slicedBody =
+-      bodyText && bodyText.length > this.maxInspectBytes
+-        ? bodyText.slice(0, this.maxInspectBytes)
+-        : bodyText;
+-
+-    const bodyCandidates = slicedBody
+-      ? [slicedBody, this.safeDecode(slicedBody, true)]
++    // The whole body is scanned: a cap here would let padding push a payload out of view.
++    // `maxBodyBytes` is what bounds the work.
++    const decodedJson = bodyText ? jsonStrings(bodyText) : '';
++    const bodyCandidates = bodyText
++      ? [bodyText, this.safeDecode(bodyText, true), ...(decodedJson ? [decodedJson] : [])]
+       : [];
+ 
+     const headerCandidates = [];
+@@ -163,6 +196,12 @@ export class WAFGuard {
+       return this.recordStrike(ip, rule.name);
+     };
+ 
++    for (const list of [pathCandidates, queryCandidates, bodyCandidates, headerCandidates]) {
++      for (const candidate of [...list]) {
++        if (candidate.includes('/*')) list.push(stripSqlComments(candidate));
++      }
++    }
++
+     for (const rule of PROBE_PATTERNS) {
+       if (disableRules && (disableRules.has(rule.name) || disableRules.has(rule.category))) {
+         continue;
+diff --git a/modules/wsProxy.js b/modules/wsProxy.js
+index 3730e5a..798068e 100644
+--- a/modules/wsProxy.js
++++ b/modules/wsProxy.js
+@@ -11,8 +11,10 @@
+ // Socket.IO's long-polling transport is plain HTTP and already works through the normal pipeline.
+ 
+ import net from 'node:net';
++import tls from 'node:tls';
+ 
+ const HALF_CLOSE_LINGER_MS = 250;
++const MAX_HANDSHAKE_BYTES = 16_384;
+ 
+ const STATUS_TEXT = {
+   400: 'Bad Request',
+@@ -187,7 +189,15 @@ export class WebSocketProxy {
+   }
+ 
+   _tunnel(req, client, head, ip, upstreamPath, target, route) {
+-    const upstream = net.connect({ host: target.host, port: target.port });
++    const secure = target.protocol === 'https';
++    const upstream = secure
++      ? tls.connect({
++          host: target.host,
++          port: target.port,
++          ...(net.isIP(target.host) ? {} : { servername: target.host }),
++          rejectUnauthorized: target.rejectUnauthorized !== false,
++        })
++      : net.connect({ host: target.host, port: target.port });
+     const tunnel = { client, upstream };
+     this.tunnels.add(tunnel);
+     this.perIp.set(ip, (this.perIp.get(ip) ?? 0) + 1);
+@@ -241,7 +251,7 @@ export class WebSocketProxy {
+     client.on('end', lingerThenFinish);
+     upstream.on('end', lingerThenFinish);
+ 
+-    upstream.once('connect', () => {
++    upstream.once(secure ? 'secureConnect' : 'connect', () => {
+       this.router?.markHealthy(target);
+       // Rebuild the handshake: keep every header (Upgrade/Connection/Sec-WebSocket-* must survive)
+       // but replace any client-supplied X-Forwarded-For with the address Web-Shield resolved.
+@@ -258,16 +268,33 @@ export class WebSocketProxy {
+       }
+       lines.push(`X-Forwarded-For: ${ip}`);
+       upstream.write(`${lines.join('\r\n')}\r\n\r\n`);
+-      if (head && head.length > 0) upstream.write(head);
+ 
+-      upstream.once('data', (first) => {
++      // Nothing more from the client reaches the upstream until it has actually switched protocols.
++      // A backend that ignores `Upgrade` answers like plain HTTP, and piping then would let every
++      // later request on this socket skip the WAF and rate limiter.
++      let buffered = Buffer.alloc(0);
++      const onHandshake = (chunk) => {
++        buffered = Buffer.concat([buffered, chunk]);
++        const end = buffered.indexOf('\r\n\r\n');
++        if (end === -1) {
++          if (buffered.length > MAX_HANDSHAKE_BYTES) finish(502, 'Upstream service unavailable');
++          return;
++        }
++        upstream.removeListener('data', onHandshake);
++        const status = Number(/^HTTP\/1\.[01] (\d{3})/.exec(buffered.toString('latin1', 0, 32))?.[1]);
++        if (status !== 101) {
++          finish(status >= 400 && status < 600 ? status : 502, 'Upstream refused the WebSocket upgrade');
++          return;
++        }
+         upstreamResponded = true;
+         upstream.setTimeout(this.idleTimeoutMs);
+         client.setTimeout(this.idleTimeoutMs);
+-        if (!client.destroyed) client.write(first);
++        if (!client.destroyed) client.write(buffered);
++        if (head && head.length > 0) upstream.write(head);
+         upstream.pipe(client);
+         client.pipe(upstream);
+-      });
++      };
++      upstream.on('data', onHandshake);
+     });
+   }
+ 
+diff --git a/package.json b/package.json
+index bfbe0b7..4cc1cb2 100644
+--- a/package.json
++++ b/package.json
+@@ -9,7 +9,7 @@
+   "scripts": {
+     "start": "node server.js",
+     "demo": "node demo-upstream.js",
+-    "test": "node --test tests/web-shield.test.mjs tests/patches.test.mjs tests/fixes.test.mjs tests/deploy.test.mjs tests/bypass.test.mjs tests/security-fixes.test.mjs tests/multi-project.test.mjs tests/edge-readiness.test.mjs tests/polish-v22.test.mjs tests/ci-observability.test.mjs"
++    "test": "node --test tests/web-shield.test.mjs tests/patches.test.mjs tests/fixes.test.mjs tests/deploy.test.mjs tests/bypass.test.mjs tests/security-fixes.test.mjs tests/multi-project.test.mjs tests/edge-readiness.test.mjs tests/polish-v22.test.mjs tests/ci-observability.test.mjs tests/review-fixes.test.mjs tests/e2e.test.mjs"
+   },
+   "dependencies": {
+     "mysql2": "^3.11.0"
+diff --git a/server.js b/server.js
+index af2698e..31cf1be 100644
+--- a/server.js
++++ b/server.js
+@@ -874,7 +874,8 @@ export async function createShieldServer({
+     wsProxy.configure(loaded.websocket);
+     wsProxy.powEnabled = Boolean(loaded.botProtection?.enabled);
+     // Zero-downtime TLS certificate reload (e.g., after Certbot/ACME renewal)
+-    if (loaded.tls?.enabled && typeof server?.setSecureContext === 'function') {
++    if (loaded.tls?.enabled && typeof server?.setSecureContext === 'function' &&
++        (loaded.tls.cert || (fs.existsSync(loaded.tls.certPath || '') && fs.existsSync(loaded.tls.keyPath || '')))) {
+       const cert = loaded.tls.cert || fs.readFileSync(loaded.tls.certPath);
+       const key = loaded.tls.key || fs.readFileSync(loaded.tls.keyPath);
+       server.setSecureContext({ cert, key });
+@@ -954,7 +955,7 @@ export async function createShieldServer({
+ 
+     if (pathname.startsWith('/_shield/api/')) {
+       if (!adminPreflight(req, res, ip, pathname)) return;
+-      return handleAdminApi({
++      return await handleAdminApi({
+         req,
+         res,
+         url,
+@@ -1022,14 +1023,16 @@ export async function createShieldServer({
+     }
+ 
+     // 2. Tiered Sliding-Window Rate Limiter
+-    const hasBody = !['GET', 'HEAD', 'OPTIONS'].includes(req.method || 'GET');
++    const writeMethod = !['GET', 'HEAD', 'OPTIONS'].includes(req.method || 'GET');
++    const hasBody =
++      writeMethod || Number(req.headers['content-length'] || 0) > 0 || Boolean(req.headers['transfer-encoding']);
+     const reqHost = req.headers.host || req.headers[':authority'] || '';
+     const matchedUpstreamRoute = router.matchRoute(reqHost, pathname);
+     const streamRule = findStreamRule(pathname);
+     const isStreaming = Boolean(streamRule) || Boolean(matchedUpstreamRoute?.stream);
+ 
+     const strictRule = rateLimiter.strictRuleFor(pathname);
+-    const deferStrict = runtime.perAccount && hasBody && !isStreaming && Boolean(strictRule);
++    const deferStrict = runtime.perAccount && writeMethod && !isStreaming && Boolean(strictRule);
+     const rl = deferStrict ? await rateLimiter.checkIpCeilingAsync(ip) : await rateLimiter.checkAsync(ip, pathname);
+     res.setHeader('X-RateLimit-Limit', String(rl.limit));
+     res.setHeader('X-RateLimit-Remaining', String(rl.remaining));
+@@ -1293,14 +1296,17 @@ export async function createShieldServer({
+ 
+     // 7. In-House LRU + TTL Cache Check (GET only; skipped for streaming & authenticated/private traffic)
+     const cacheRule = !isStreaming && req.method === 'GET' ? findCacheRule(pathname) : null;
+-    const cacheEligible = Boolean(cacheRule) && isCacheEligibleRequest(req, cacheRule);
++    // A request body can change the response without being part of the key.
++    const cacheEligible = Boolean(cacheRule) && !hasBody && isCacheEligibleRequest(req, cacheRule);
+     const cacheVaryOrigin = Boolean(cacheRule?.varyOrigin) && runtime.corsOrigins.size > 0;
+     let originPart = '';
+     if (cacheVaryOrigin) {
+       const o = typeof req.headers.origin === 'string' ? req.headers.origin.trim().toLowerCase().replace(/\/$/, '') : '';
+       originPart = runtime.corsOrigins.has(o) ? `|o:${o}` : '|o:';
+     }
+-    const cacheKey = `${pathname.toLowerCase()}${url.search}${originPart}`;
++    // Case-folding is only safe when the backend routes case-insensitively, so routes opt in.
++    const keyPath = cacheRule?.ignorePathCase ? pathname.toLowerCase() : pathname;
++    const cacheKey = `${keyPath}${url.search}|h:${String(reqHost).toLowerCase()}${originPart}`;
+ 
+     const failUpstream = (err) => {
+       if (res.destroyed || res.writableEnded) return;
+@@ -1396,6 +1402,11 @@ export async function createShieldServer({
+       upstreamHeaders['content-length'] = String(requestBodyBuf.length);
+     }
+ 
++    // Node only frames a streamed body automatically for some methods; be explicit.
++    if (isStreaming && hasBody && !upstreamHeaders['content-length']) {
++      upstreamHeaders['transfer-encoding'] = 'chunked';
++    }
++
+     const maxCacheBytes = activeConfig.maxCacheBodyBytes ?? 524_288;
+     const isIdempotent = req.method === 'GET' || req.method === 'HEAD';
+     const upstreamPath = router.rewritePath(matchedUpstreamRoute, pathname, url.search);
+@@ -1427,6 +1438,7 @@ export async function createShieldServer({
+           h2Sessions.set(targetKey, session);
+         }
+         const h2Headers = { ...upstreamHeaders };
++        delete h2Headers['transfer-encoding'];
+         const h2Authority = h2Headers.host || `${target.host}:${target.port}`;
+         delete h2Headers.host;
+         h2Headers[':method'] = req.method || 'GET';
+@@ -1615,16 +1627,36 @@ export async function createShieldServer({
+     forward(0);
+   };
+ 
++  const safeRequestHandler = (req, res) => {
++    requestHandler(req, res).catch((err) => {
++      console.error('[web-shield] Request handler failed:', err);
++      if (res.headersSent) return res.destroy();
++      res.writeHead(500, { 'Content-Type': 'application/json' });
++      res.end(errBody('Internal server error', 'INTERNAL_ERROR'));
++    });
++  };
++
+   // Optional standalone HTTPS/TLS termination (HTTP/2 with HTTP/1.1 fallback by default)
+   let server;
+   let redirectServer = null;
+   if (activeConfig.tls?.enabled) {
+-    const cert = activeConfig.tls.cert || fs.readFileSync(activeConfig.tls.certPath);
+-    const key = activeConfig.tls.key || fs.readFileSync(activeConfig.tls.keyPath);
++    // On a fresh install with ACME enabled there is no certificate yet. Start anyway (handshakes
++    // fail until the first certificate is issued and loaded) so the port-80 challenge server can run.
++    const haveCert =
++      Boolean(activeConfig.tls.cert && activeConfig.tls.key) ||
++      (fs.existsSync(activeConfig.tls.certPath || '') && fs.existsSync(activeConfig.tls.keyPath || ''));
++    const credentials = haveCert
++      ? {
++          cert: activeConfig.tls.cert || fs.readFileSync(activeConfig.tls.certPath),
++          key: activeConfig.tls.key || fs.readFileSync(activeConfig.tls.keyPath),
++        }
++      : activeConfig.tls.acme?.enabled
++        ? {}
++        : { cert: fs.readFileSync(activeConfig.tls.certPath), key: fs.readFileSync(activeConfig.tls.keyPath) };
+     if (activeConfig.tls.http2 === false) {
+-      server = https.createServer({ cert, key }, requestHandler);
++      server = https.createServer(credentials, safeRequestHandler);
+     } else {
+-      server = http2.createSecureServer({ cert, key, allowHTTP1: true }, requestHandler);
++      server = http2.createSecureServer({ ...credentials, allowHTTP1: true }, safeRequestHandler);
+     }
+ 
+     // Optional companion HTTP->HTTPS 308 redirect server (with optional Let's Encrypt HTTP-01 webroot)
+@@ -1642,7 +1674,12 @@ export async function createShieldServer({
+             }
+           }
+         }
+-        const host = String(rReq.headers.host || 'localhost').replace(/:\d+$/, '');
++        const hostHeader = String(rReq.headers.host || 'localhost').replace(/:\d+$/, '');
++        if (!/^(?:[a-z0-9-]+(?:\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])$/i.test(hostHeader)) {
++          rRes.writeHead(400, { 'Content-Type': 'text/plain' });
++          return rRes.end('Bad Request');
++        }
++        const host = hostHeader;
+         const httpsPort = activeConfig.tls.publicPort || activeConfig.listenPort || 443;
+         const portSuffix = httpsPort === 443 ? '' : `:${httpsPort}`;
+         rRes.writeHead(308, { Location: `https://${host}${portSuffix}${rawUrl}` });
+@@ -1650,7 +1687,7 @@ export async function createShieldServer({
+       });
+     }
+   } else {
+-    server = http.createServer(requestHandler);
++    server = http.createServer(safeRequestHandler);
+   }
+ 
+   // Optional TCP-level per-IP connection cap (L4 socket guard before HTTP parsing)
+diff --git a/tests/e2e.test.mjs b/tests/e2e.test.mjs
+new file mode 100644
+index 0000000..ef82dee
+--- /dev/null
++++ b/tests/e2e.test.mjs
+@@ -0,0 +1,26 @@
++// Runs the end-to-end scripts in tests/e2e (local ACME CA, fresh-install HTTPS, real WebSocket servers).
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import { execFileSync, spawnSync } from 'node:child_process';
++import { fileURLToPath } from 'node:url';
++
++let hasOpenssl = true;
++try {
++  execFileSync('openssl', ['version'], { stdio: 'ignore' });
++} catch {
++  hasOpenssl = false;
++}
++
++for (const [name, file] of [
++  ['ACME client against a local CA (slow validation, badNonce, persistent account key, valid CSR)', 'acme.e2e.mjs'],
++  ['fresh install with ACME starts with no certificate and serves HTTPS after first issuance', 'boot.e2e.mjs'],
++  ['WebSocket proxy against real ws:// and wss:// backends, origin check and caps', 'ws.e2e.mjs'],
++]) {
++  test(name, { skip: !hasOpenssl && 'openssl CLI not available', timeout: 120_000 }, () => {
++    const run = spawnSync(process.execPath, [fileURLToPath(new URL(`./e2e/${file}`, import.meta.url))], { encoding: 'utf8', timeout: 100_000 });
++    const out = `${run.stdout}${run.stderr}`;
++    assert.ok(/PASS \|/.test(out), `no checks ran:\n${out}`);
++    assert.ok(!/FAIL \|/.test(out), out);
++    assert.equal(run.status, 0, out);
++  });
++}
+diff --git a/tests/e2e/acme.e2e.mjs b/tests/e2e/acme.e2e.mjs
+new file mode 100644
+index 0000000..87d8a32
+--- /dev/null
++++ b/tests/e2e/acme.e2e.mjs
+@@ -0,0 +1,39 @@
++import { execFileSync } from 'node:child_process';
++import fs from 'node:fs';
++import os from 'node:os';
++import path from 'node:path';
++import http from 'node:http'; import crypto from 'node:crypto';
++import { startMockAcme } from './mockAcme.mjs';
++// End-to-end helper: runs against a local RFC 8555 CA / real WebSocket servers. Needs the openssl CLI.
++// A file:// URL keeps dynamic imports and paths working on Windows as well as Linux/macOS.
++const repo = new URL('../../', import.meta.url).href;
++const labDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shield-e2e-'));
++const caDir = path.join(labDir, 'ca');
++fs.mkdirSync(caDir);
++execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-keyout', path.join(caDir, 'ca.key'), '-out', path.join(caDir, 'ca.pem'), '-days', '2', '-subj', '/CN=Lab Test CA'], { stdio: 'ignore' });
++execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-keyout', path.join(labDir, 'ws.key'), '-out', path.join(labDir, 'ws.pem'), '-days', '2', '-subj', '/CN=localhost'], { stdio: 'ignore' });
++process.env.E2E_CA_DIR = caDir;
++process.chdir(labDir);
++
++const { AcmeManager } = await import(`${repo}modules/acmeClient.js`);
++const root = fs.mkdtempSync(path.join(os.tmpdir(), 'acmelab-')); const web = path.join(root, 'web');
++// stand-in for the shield's port-80 redirector, serving only the challenge directory
++const chal = http.createServer((q, s) => { const f = path.join(web, q.url); fs.existsSync(f) ? (s.writeHead(200), s.end(fs.readFileSync(f))) : (s.writeHead(404), s.end()); });
++await new Promise((r) => chal.listen(58080, '127.0.0.1', r));
++const line = (ok, n, x = '') => console.log(`${ok ? 'PASS' : 'FAIL'} | ${n} ${x}`);
++async function run(name, mock, mutate) {
++  const { srv, st } = await startMockAcme({ port: 58081 + Math.floor(Math.random() * 500), challengePort: 58080, ...mock }); const p = srv.address().port;
++  const dir = path.join(root, name); const m = new AcmeManager({ domains: ['shield.test', 'www.shield.test'], directoryUrl: `http://127.0.0.1:${p}/directory`, acmeWebroot: web, pollIntervalMs: 100, certPath: `${dir}/c.pem`, keyPath: `${dir}/k.pem` });
++  mutate?.(m); let err = null, res = null; try { res = await m.issueOrRenew({ force: true }); } catch (e) { err = e.message; }
++  srv.close(); return { m, st, err, res, dir };
++}
++let r = await run('fast', {});
++line(!r.err && r.res?.renewed, 'issues a certificate from a fast CA', r.err ?? '');
++line(r.st.log.includes('CSR-SAN-OK') && !r.st.log.includes('CSR-INVALID'), 'hand-built CSR is valid and carries both SAN names');
++if (!r.err) { const x = new crypto.X509Certificate(fs.readFileSync(`${r.dir}/c.pem`)); line(x.checkHost('www.shield.test') !== undefined, 'issued cert covers www.shield.test'); line(x.checkPrivateKey(crypto.createPrivateKey(fs.readFileSync(`${r.dir}/k.pem`))), 'key on disk matches cert'); }
++r = await run('slow', { delayMs: 4000 }); line(!r.err, 'issues when the CA takes 4s to validate (real CAs do)', r.err ?? '');
++r = await run('nonce', { badNonceOnce: true }); line(!r.err, 'recovers from a one-off badNonce', r.err ?? '');
++const a = await run('acct', {}); const b = await run('acct', {}); // fresh manager = restart
++line(a.m.thumbprint === b.m.thumbprint, 'account key survives restarts (else a new CA account per restart)');
++r = await run('evil', {}, (m) => { m.acmeWebroot = web; }); 
++process.exit(0);
+diff --git a/tests/e2e/boot.e2e.mjs b/tests/e2e/boot.e2e.mjs
+new file mode 100644
+index 0000000..f1cc69d
+--- /dev/null
++++ b/tests/e2e/boot.e2e.mjs
+@@ -0,0 +1,39 @@
++import { execFileSync } from 'node:child_process';
++import fs from 'node:fs';
++import os from 'node:os';
++import path from 'node:path';
++import http from 'node:http'; import https from 'node:https';
++import { startMockAcme } from './mockAcme.mjs';
++// End-to-end helper: runs against a local RFC 8555 CA / real WebSocket servers. Needs the openssl CLI.
++// A file:// URL keeps dynamic imports and paths working on Windows as well as Linux/macOS.
++const repo = new URL('../../', import.meta.url).href;
++const labDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shield-e2e-'));
++const caDir = path.join(labDir, 'ca');
++fs.mkdirSync(caDir);
++execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-keyout', path.join(caDir, 'ca.key'), '-out', path.join(caDir, 'ca.pem'), '-days', '2', '-subj', '/CN=Lab Test CA'], { stdio: 'ignore' });
++execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-keyout', path.join(labDir, 'ws.key'), '-out', path.join(labDir, 'ws.pem'), '-days', '2', '-subj', '/CN=localhost'], { stdio: 'ignore' });
++process.env.E2E_CA_DIR = caDir;
++process.chdir(labDir);
++
++// Fresh install: tls + acme enabled, NO cert on disk. The shield must start, get a cert, and then serve HTTPS.
++const { createShieldServer } = await import(`${repo}server.js`);
++const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bootlab-')); const web = path.join(root, 'web');
++const up = http.createServer((q, s) => s.end('hello from app')); await new Promise((r) => up.listen(0, '127.0.0.1', r));
++const { srv: ca } = await startMockAcme({ port: 58700, challengePort: 58701 });
++let i; try {
++  i = await createShieldServer({ env: { SHIELD_STORAGE: 'memory', SHIELD_SECRET: 's'.repeat(32), SHIELD_ADMIN_KEY: 'k'.repeat(32) }, config: {
++    upstream: { host: '127.0.0.1', port: up.address().port }, rateLimits: { default: { windowMs: 60000, maxRequests: 100 }, strict: { windowMs: 60000, maxRequests: 5, paths: [] } },
++    tls: { enabled: true, certPath: `${root}/c.pem`, keyPath: `${root}/k.pem`, redirectHttpPort: 58701, acmeWebroot: web,
++      acme: { enabled: true, domains: ['shield.test'], directoryUrl: 'http://127.0.0.1:58700/directory', pollIntervalMs: 100 } } } });
++} catch (e) { console.log('FAIL | server cannot start on a fresh install:', e.message.split('\n')[0]); process.exit(0); }
++await new Promise((r) => i.server.listen(58702, '127.0.0.1', r)); await new Promise((r) => i.redirectServer.listen(58701, '127.0.0.1', r));
++console.log('PASS | server starts with no certificate on disk');
++const ca_pem = fs.readFileSync(path.join(caDir, 'ca.pem'));
++const get = () => new Promise((res) => { const r = https.get({ host: '127.0.0.1', port: 58702, path: '/', servername: 'shield.test', ca: ca_pem, agent: false }, (s) => { let t = ''; s.on('data', (d) => (t += d)); s.on('end', () => res(t)); }); r.on('error', (e) => res('ERR ' + e.message)); });
++let out = ''; for (let n = 0; n < 40 && out !== 'hello from app'; n++) { await new Promise((r) => setTimeout(r, 250)); out = await get(); }
++console.log(`${out === 'hello from app' ? 'PASS' : 'FAIL'} | HTTPS works after automatic first issuance, verified against the CA (${out})`);
++const redir = (host) => new Promise((res) => { const r = http.request({ port: 58701, host: '127.0.0.1', path: '/a?b=1', headers: { host }, agent: false }, (x) => { x.resume(); res([x.statusCode, x.headers.location]); }); r.on('error', () => res(['ERR'])); r.end(); });
++const good = await redir('shield.test'); const evil = await redir('shield.test@evil.example'); const spaced = await redir('a b');
++console.log(`${good[0] === 308 && String(good[1]).startsWith('https://shield.test') ? 'PASS' : 'FAIL'} | HTTP->HTTPS redirect works for a normal host (${good})`);
++console.log(`${evil[0] === 400 && spaced[0] === 400 ? 'PASS' : 'FAIL'} | redirect refuses malformed Host headers (${evil[0]},${spaced[0]})`);
++process.exit(0);
+diff --git a/tests/e2e/mockAcme.mjs b/tests/e2e/mockAcme.mjs
+new file mode 100644
+index 0000000..970cc85
+--- /dev/null
++++ b/tests/e2e/mockAcme.mjs
+@@ -0,0 +1,43 @@
++// Minimal local RFC 8555 CA for testing. Signs with openssl. Options: DELAY_MS (validation latency), BAD_NONCE_ONCE.
++import http from 'node:http'; import crypto from 'node:crypto'; import fs from 'node:fs'; import { execFileSync } from 'node:child_process';
++const b64u = (s) => Buffer.from(s, 'base64url');
++export function startMockAcme({ port, challengePort, delayMs = 0, badNonceOnce = false, dir = process.env.E2E_CA_DIR } = {}) {
++  const base = `http://127.0.0.1:${port}`; const st = { accounts: new Set(), orders: {}, authz: {}, nonces: new Set(), log: [], badSent: false };
++  const nonce = () => { const n = crypto.randomBytes(12).toString('base64url'); st.nonces.add(n); return n; };
++  const srv = http.createServer((req, res) => {
++    let body = ''; req.on('data', (d) => (body += d)); req.on('end', async () => {
++      const send = (code, obj, h = {}) => { res.writeHead(code, { 'content-type': typeof obj === 'string' ? 'application/pem-certificate-chain' : 'application/json', 'replay-nonce': nonce(), ...h }); res.end(typeof obj === 'string' ? obj : JSON.stringify(obj)); };
++      if (req.url === '/directory') return send(200, { newNonce: `${base}/nonce`, newAccount: `${base}/acct`, newOrder: `${base}/order` });
++      if (req.url === '/nonce') return send(200, {});
++      const j = JSON.parse(body); const prot = JSON.parse(b64u(j.protected)); const payload = j.payload ? JSON.parse(b64u(j.payload)) : null;
++      st.log.push(req.url);
++      if (!st.nonces.delete(prot.nonce)) return send(400, { type: 'urn:ietf:params:acme:error:badNonce', detail: 'bad nonce' });
++      if (badNonceOnce && !st.badSent && req.url === '/order') { st.badSent = true; return send(400, { type: 'urn:ietf:params:acme:error:badNonce' }); }
++      let jwk = prot.jwk; if (!jwk) { if (!st.accounts.has(prot.kid)) return send(401, { type: 'unauthorized' }); }
++      const key = jwk ? crypto.createPublicKey({ key: jwk, format: 'jwk' }) : st.keys[prot.kid];
++      if (!crypto.verify('sha256', Buffer.from(`${j.protected}.${j.payload}`), { key, dsaEncoding: 'ieee-p1363' }, b64u(j.signature))) return send(403, { type: 'badSignature' });
++      st.keys ??= {};
++      if (req.url === '/acct') { const kid = `${base}/acct/${crypto.createHash('sha1').update(JSON.stringify(jwk)).digest('hex').slice(0, 8)}`; st.accounts.add(kid); st.keys[kid] = key; st.thumb = crypto.createHash('sha256').update(JSON.stringify({ crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y })).digest('base64url'); return send(201, { status: 'valid' }, { location: kid }); }
++      if (req.url === '/order') { const id = crypto.randomBytes(4).toString('hex'); const token = crypto.randomBytes(16).toString('base64url');
++        st.orders[id] = { ids: payload.identifiers, status: 'pending', token, startedAt: 0 }; st.authz[id] = id;
++        return send(201, { status: 'pending', authorizations: [`${base}/authz/${id}`], finalize: `${base}/fin/${id}` }, { location: `${base}/order/${id}` }); }
++      const id = req.url.split('/').pop(); const o = st.orders[id];
++      if (req.url.startsWith('/chal/')) { o.startedAt = Date.now(); o.validating = (async () => {
++        await new Promise((r) => setTimeout(r, delayMs));
++        const r = await fetch(`http://127.0.0.1:${challengePort}/.well-known/acme-challenge/${o.token}`, { headers: { host: o.ids[0].value } }).then((x) => x.text()).catch(() => '');
++        o.status = r === `${o.token}.${st.thumb}` ? 'valid' : 'invalid'; st.log.push(`validated:${o.status}`); })(); return send(200, { status: 'pending' }); }
++      if (req.url.startsWith('/authz/')) return send(200, { status: o.status, challenges: [{ type: 'http-01', url: `${base}/chal/${id}`, token: o.token }] });
++      if (req.url.startsWith('/fin/')) { if (o.status !== 'valid') return send(403, { type: 'urn:ietf:params:acme:error:orderNotReady' });
++        const csr = `${dir}/${id}.csr`; fs.writeFileSync(csr, Buffer.from(payload.csr, 'base64url'));
++        try { execFileSync('openssl', ['req', '-inform', 'DER', '-in', csr, '-verify', '-noout'], { stdio: 'pipe' }); } catch (e) { st.log.push('CSR-INVALID'); return send(400, { type: 'badCSR' }); }
++        const san = o.ids.map((i) => `DNS:${i.value}`).join(','); fs.writeFileSync(`${dir}/${id}.ext`, `subjectAltName=${san}\n`);
++        execFileSync('openssl', ['x509', '-req', '-inform', 'DER', '-in', csr, '-CA', `${dir}/ca.pem`, '-CAkey', `${dir}/ca.key`, '-CAcreateserial', '-days', '60', '-out', `${dir}/${id}.pem`, '-extfile', `${dir}/${id}.ext`], { stdio: 'pipe' }).toString();
++        const csrOk = execFileSync('openssl', ['req', '-inform', 'DER', '-in', csr, '-noout', '-text']).toString(); st.log.push(csrOk.includes(`DNS:${o.ids[0].value}`) ? 'CSR-SAN-OK' : 'CSR-SAN-MISSING');
++        o.status = 'issued'; return send(200, { status: 'valid', certificate: `${base}/cert/${id}` }); }
++      if (req.url.startsWith('/order/')) return send(200, { status: o.status === 'issued' ? 'valid' : 'pending', certificate: `${base}/cert/${id}` });
++      if (req.url.startsWith('/cert/')) return send(200, fs.readFileSync(`${dir}/${id}.pem`, 'utf8') + fs.readFileSync(`${dir}/ca.pem`, 'utf8'));
++      send(404, {});
++    });
++  });
++  return new Promise((r) => srv.listen(port, '127.0.0.1', () => r({ srv, st })));
++}
+diff --git a/tests/e2e/ws.e2e.mjs b/tests/e2e/ws.e2e.mjs
+new file mode 100644
+index 0000000..c3dc412
+--- /dev/null
++++ b/tests/e2e/ws.e2e.mjs
+@@ -0,0 +1,47 @@
++import { execFileSync } from 'node:child_process';
++import fs from 'node:fs';
++import os from 'node:os';
++import path from 'node:path';
++import http from 'node:http'; import https from 'node:https'; import crypto from 'node:crypto'; import net from 'node:net';
++// End-to-end helper: runs against a local RFC 8555 CA / real WebSocket servers. Needs the openssl CLI.
++// A file:// URL keeps dynamic imports and paths working on Windows as well as Linux/macOS.
++const repo = new URL('../../', import.meta.url).href;
++const labDir = fs.mkdtempSync(path.join(os.tmpdir(), 'shield-e2e-'));
++const caDir = path.join(labDir, 'ca');
++fs.mkdirSync(caDir);
++execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-keyout', path.join(caDir, 'ca.key'), '-out', path.join(caDir, 'ca.pem'), '-days', '2', '-subj', '/CN=Lab Test CA'], { stdio: 'ignore' });
++execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256', '-nodes', '-keyout', path.join(labDir, 'ws.key'), '-out', path.join(labDir, 'ws.pem'), '-days', '2', '-subj', '/CN=localhost'], { stdio: 'ignore' });
++process.env.E2E_CA_DIR = caDir;
++process.chdir(labDir);
++
++const { createShieldServer } = await import(`${repo}server.js`);
++const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
++function wsServer(srv) { srv.on('upgrade', (req, sock) => { sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + GUID).digest('base64')}\r\n\r\n`);
++  sock.on('data', (d) => { const len = d[1] & 127, m = d.subarray(2, 6), pl = Buffer.from(d.subarray(6, 6 + len).map((b, i) => b ^ m[i % 4])); sock.write(Buffer.concat([Buffer.from([0x81, pl.length + 5]), Buffer.from('echo:'), pl])); }); sock.on('error', () => {}); }); return srv; }
++const plain = wsServer(http.createServer((q, s) => s.end('plain http'))); await new Promise((r) => plain.listen(0, '127.0.0.1', r));
++const tlsb = wsServer(https.createServer({ key: fs.readFileSync('ws.key'), cert: fs.readFileSync('ws.pem') }, (q, s) => s.end('tls http'))); await new Promise((r) => tlsb.listen(0, '127.0.0.1', r));
++const nows = http.createServer((q, s) => s.end('not a websocket server')); await new Promise((r) => nows.listen(0, '127.0.0.1', r));
++const env = { SHIELD_STORAGE: 'memory', SHIELD_SECRET: 's'.repeat(32), SHIELD_ADMIN_KEY: 'k'.repeat(32) };
++const mk = async (upstream, websocket = {}) => { const i = await createShieldServer({ env, config: { upstream, websocket, rateLimits: { default: { windowMs: 60000, maxRequests: 1000 }, strict: { windowMs: 60000, maxRequests: 5, paths: [] } } } }); await new Promise((r) => i.server.listen(0, '127.0.0.1', r)); return i; };
++const line = (ok, n, x = '') => console.log(`${ok ? 'PASS' : 'FAIL'} | ${n} ${x}`);
++const open = (port, { origin, send = 'hi' } = {}) => new Promise((res) => { const c = net.connect(port, '127.0.0.1'); let buf = Buffer.alloc(0); const t = setTimeout(() => { c.destroy(); res({ status: 'timeout', echo: '' }); }, 2000);
++  c.write(`GET /socket HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${crypto.randomBytes(16).toString('base64')}\r\nSec-WebSocket-Version: 13\r\n${origin ? `Origin: ${origin}\r\n` : ''}\r\n`);
++  c.on('data', (d) => { buf = Buffer.concat([buf, d]); const txt = buf.toString('latin1'); if (txt.startsWith('HTTP/1.1 101') && !c._sent && txt.includes('\r\n\r\n')) { c._sent = true; const m = crypto.randomBytes(4), pl = Buffer.from(send); c.write(Buffer.concat([Buffer.from([0x81, 0x80 | pl.length]), m, Buffer.from(pl.map((b, i) => b ^ m[i % 4]))])); }
++    if (txt.includes('echo:') || (/^HTTP\/1.1 [^1]/.test(txt) && txt.includes('\r\n\r\n'))) { clearTimeout(t); c.destroy(); res({ status: Number(txt.slice(9, 12)), echo: txt.includes('echo:' + send) ? 'echo ok' : '' }); } });
++  c.on('error', () => {}); c.on('close', () => { clearTimeout(t); res({ status: 'closed', echo: '' }); }); });
++let i = await mk({ host: '127.0.0.1', port: plain.address().port }); let r = await open(i.server.address().port);
++line(r.status === 101 && r.echo === 'echo ok', 'WebSocket message round-trips through the shield (ws://)', JSON.stringify(r)); await i.close();
++i = await mk({ host: '127.0.0.1', port: tlsb.address().port, protocol: 'https', rejectUnauthorized: false }); r = await open(i.server.address().port);
++line(r.status === 101 && r.echo === 'echo ok', 'WebSocket round-trips to an https backend (wss upstream, self-signed + rejectUnauthorized:false)', JSON.stringify(r)); await i.close();
++i = await mk({ host: '127.0.0.1', port: tlsb.address().port, protocol: 'https' }); r = await open(i.server.address().port);
++line(r.status !== 101, 'self-signed https backend is rejected when rejectUnauthorized is on', JSON.stringify(r)); await i.close();
++i = await mk({ host: '127.0.0.1', port: nows.address().port }); r = await open(i.server.address().port);
++line(r.status !== 101 && r.status !== 'timeout', 'backend that ignores Upgrade is refused, not tunnelled', JSON.stringify(r)); await i.close();
++i = await mk({ host: '127.0.0.1', port: plain.address().port }, { allowedOrigins: ['https://good.test'] });
++let bad = await open(i.server.address().port, { origin: 'https://evil.test' }); let good = await open(i.server.address().port, { origin: 'https://good.test' });
++line(bad.status === 403 && good.status === 101, 'cross-site WebSocket hijack blocked by Origin check', `evil=${bad.status} good=${good.status}`); await i.close();
++i = await mk({ host: '127.0.0.1', port: plain.address().port }, { maxPerIp: 2 }); const socks = []; const hold = () => new Promise((res) => { const c = net.connect(i.server.address().port, '127.0.0.1'); c.on('error', () => {}); let d = ''; c.on('data', (x) => { d += x; if (d.includes('\r\n\r\n')) res(Number(d.slice(9, 12))); }); socks.push(c);
++  c.write(`GET /s HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${crypto.randomBytes(16).toString('base64')}\r\nSec-WebSocket-Version: 13\r\n\r\n`); });
++const codes = []; for (let n = 0; n < 4; n++) codes.push(await hold()); socks.forEach((c) => c.destroy());
++line(codes.filter((c) => c === 101).length === 2 && codes.includes(429), 'per-IP WebSocket cap enforced', `(${codes})`); await i.close();
++process.exit(0);
+diff --git a/tests/review-fixes.test.mjs b/tests/review-fixes.test.mjs
+new file mode 100644
+index 0000000..5af405b
+--- /dev/null
++++ b/tests/review-fixes.test.mjs
+@@ -0,0 +1,141 @@
++// Regression tests for the proxy, cache, WAF and admin defects found in review.
++import { test } from 'node:test';
++import assert from 'node:assert/strict';
++import http from 'node:http';
++import net from 'node:net';
++import fs from 'node:fs';
++import { createShieldServer } from '../server.js';
++import { WAFGuard } from '../modules/wafGuard.js';
++
++const KEY = 'k'.repeat(32);
++const listen = (s) => new Promise((r) => s.listen(0, '127.0.0.1', () => r(s.address().port)));
++
++async function fixture(config = {}) {
++  const hits = [];
++  const upstream = http.createServer((req, res) => {
++    let body = '';
++    req.on('data', (d) => (body += d));
++    req.on('end', () => {
++      hits.push({ url: req.url, body });
++      res.end(`${req.headers.host} ${req.url} ${body}`);
++    });
++  });
++  const upstreamPort = await listen(upstream);
++  const shield = await createShieldServer({
++    env: { SHIELD_STORAGE: 'memory', SHIELD_SECRET: 's'.repeat(32), SHIELD_ADMIN_KEY: KEY },
++    config: {
++      upstream: { host: '127.0.0.1', port: upstreamPort },
++      rateLimits: { default: { windowMs: 60_000, maxRequests: 1000 }, strict: { windowMs: 60_000, maxRequests: 5, paths: [] } },
++      ...config,
++    },
++  });
++  const port = await listen(shield.server);
++  const close = async () => {
++    await shield.close();
++    upstream.closeAllConnections();
++    upstream.close();
++  };
++  return { port, hits, close };
++}
++
++function request(port, { path = '/', method = 'GET', headers = {}, body } = {}) {
++  return new Promise((resolve, reject) => {
++    const req = http.request({ port, host: '127.0.0.1', path, method, headers, agent: false }, (res) => {
++      let text = '';
++      res.on('data', (d) => (text += d));
++      res.on('end', () => resolve({ status: res.statusCode, text, headers: res.headers }));
++    });
++    req.on('error', reject);
++    req.setTimeout(3000, () => req.destroy(new Error('timeout')));
++    req.end(body);
++  });
++}
++
++test('a refused upgrade never becomes a raw tunnel, even with pipelined bytes', async () => {
++  const s = await fixture();
++  try {
++    const smuggled = 'GET /?q=%3Cscript%3E HTTP/1.1\r\nHost: x\r\n\r\n';
++    const upgrade = 'GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n';
++    await new Promise((resolve) => {
++      const c = net.connect(s.port, '127.0.0.1', () => c.write(upgrade + smuggled));
++      c.on('data', () => {});
++      c.on('error', () => {});
++      setTimeout(() => c.write(smuggled), 200);
++      setTimeout(() => { c.destroy(); resolve(); }, 500);
++    });
++    assert.ok(!s.hits.some((h) => h.url.includes('script')));
++  } finally {
++    await s.close();
++  }
++});
++
++test('cached pages are not shared between hosts or between path casings', async () => {
++  const s = await fixture({ cacheRoutes: [{ prefix: '/', ttlMs: 60_000 }] });
++  try {
++    await request(s.port, { path: '/Home', headers: { host: 'a.test' } });
++    assert.match((await request(s.port, { path: '/Home', headers: { host: 'b.test' } })).text, /^b\.test/);
++    assert.match((await request(s.port, { path: '/home', headers: { host: 'a.test' } })).text, /\/home/);
++  } finally {
++    await s.close();
++  }
++});
++
++test('GET with a body is forwarded and inspected instead of hanging', async () => {
++  const s = await fixture();
++  try {
++    const ok = await request(s.port, { headers: { 'content-length': '5' }, body: 'hello' });
++    assert.equal(ok.status, 200);
++    assert.equal(s.hits[0].body, 'hello');
++    const bad = await request(s.port, { headers: { 'content-length': '8' }, body: '<script>' });
++    assert.equal(bad.status, 403);
++  } finally {
++    await s.close();
++  }
++});
++
++test('the admin events endpoint answers', async () => {
++  const s = await fixture();
++  try {
++    const res = await request(s.port, { path: '/_shield/api/events', headers: { 'x-shield-admin': KEY } });
++    assert.equal(res.status, 200);
++    assert.ok(Array.isArray(JSON.parse(res.text).items));
++  } finally {
++    await s.close();
++  }
++});
++
++test('the shipped config does not trust forwarded headers', () => {
++  const shipped = JSON.parse(fs.readFileSync(new URL('../config.json', import.meta.url)));
++  assert.equal(shipped.trustProxy, false);
++});
++
++test('WAF sees JSON escapes and padded payloads, and stays fast on hostile comments', () => {
++  const waf = new WAFGuard({ strikesBeforeBan: 100 });
++  try {
++    const check = (body) => waf.inspect('203.0.113.1', '/', '', body).blocked;
++    assert.ok(check('{"c":"\\u003cscript>"}'));
++    assert.ok(check(JSON.stringify({ pad: 'a'.repeat(200_000), c: '<script>' })));
++    assert.ok(check('1 UNION/**/ALL/**/SELECT password'));
++    const started = Date.now();
++    check('union/*'.repeat(150_000));
++    assert.ok(Date.now() - started < 1000, 'inspection must not backtrack quadratically');
++  } finally {
++    waf.stop();
++  }
++});
++
++test('WAF blocks the attack variants found against a live PostgreSQL app and leaves normal text alone', () => {
++  const waf = new WAFGuard({ strikesBeforeBan: 1000 });
++  try {
++    const hit = (q) => waf.inspect('203.0.113.9', '/x', q).blocked;
++    for (const q of [
++      "q=' OR '1'='1", "q=' OR 2>1--", "email=admin@shop.test'--", "q='; SELECT pg_sleep(1)--",
++      'name=<details open ontoggle=alert(1)>', 'name=../private.txt', 'name=%2e%2e%2fprivate.txt',
++    ]) assert.ok(hit(q), q);
++    for (const q of [
++      'q=credit union members', 'online=true&version=2', 'q=wait... what', "name=o'brien", 'q=I need to sleep in', 'q=rock and roll',
++    ]) assert.ok(!hit(q), q);
++  } finally {
++    waf.stop();
++  }
++});
+diff --git a/tests/security-fixes.test.mjs b/tests/security-fixes.test.mjs
+index 080cfa0..6ba8e5f 100644
+--- a/tests/security-fixes.test.mjs
++++ b/tests/security-fixes.test.mjs
+@@ -140,7 +140,7 @@ test('IPBlocklist.strikeHistory stays bounded at maxStrikeHistory', () => {
+ test('route matching is case-insensitive for cache & WAF bodyExemptPaths and boundary-aware for strict rate limits', async () => {
+   const stack = await startFixture({
+     config: {
+-      cacheRoutes: [{ prefix: '/api/v1/public/bootstrap', ttlMs: 30_000 }],
++      cacheRoutes: [{ prefix: '/api/v1/public/bootstrap', ttlMs: 30_000, ignorePathCase: true }],
+       waf: { enabled: true, strikesBeforeBan: 10, bodyExemptPaths: ['/api/v1/submissions'] },
+       rateLimits: {
+         default: { windowMs: 60_000, maxRequests: 100 },

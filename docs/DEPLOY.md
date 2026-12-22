@@ -52,7 +52,7 @@ Generate secrets with: `node -e "console.log(require('crypto').randomBytes(32).t
 | `admin.allowedIps` | **Your own public IP** plus `127.0.0.1` and the Docker range `172.16.0.0/12` (so your backend can call `/_shield/purge`). Everyone else gets a 404 for `/_shield/ui`, `/_shield/api/*`, `/_shield/purge`. |
 | `trustProxy` / `trustProxyHeader` | `1` and `cf-connecting-ip`. Safe because the only way to reach the shield is the tunnel. Do not publish port 8080. |
 
-`cacheRoutes` must list only public GET routes that return the same data to everyone.
+`cacheRoutes` must list only public GET routes that return the same data to everyone. Cache keys include the request host and the exact path case. Add `"ignorePathCase": true` to a route only if your backend treats `/File` and `/file` as the same page.
 
 ### Event mode (hackathon / many users on one college network)
 `config.event.example.json` is `config.api.example.json` tuned for a shared network: per-IP limit 900/min (a whole lab

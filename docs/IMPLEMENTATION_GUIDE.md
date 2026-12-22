@@ -142,26 +142,26 @@ Best when running directly on a VPS with ports 80 and 443 open:
   "trustProxy": false,
   "tls": {
     "enabled": true,
-    "httpRedirectPort": 80,
+    "redirectHttpPort": 80,
+    "acmeWebroot": "./certs/acme-webroot",
     "certPath": "./certs/fullchain.pem",
     "keyPath": "./certs/privkey.pem",
     "acme": {
       "enabled": true,
       "email": "ops@example.com",
       "domains": ["example.com", "api.example.com"],
-      "storageDir": "./certs/acme",
       "staging": false
     }
   }
 }
 ```
-Web-Shield automatically serves HTTP-01 challenges on port 80, redirects other HTTP traffic with `308 Permanent Redirect`, provisions/renews certificates, and hot-reloads them with zero dropped connections.
+Port 80 must be reachable from the internet and each domain's DNS must point at this server (Let's Encrypt connects to it). Start with `"staging": true` to avoid production rate limits (staging certificates are not trusted by browsers). The account key is saved next to `certPath`. Web-Shield serves HTTP-01 challenges from `acmeWebroot` on port 80, redirects other HTTP traffic with `308 Permanent Redirect`, provisions/renews certificates, and hot-reloads them with zero dropped connections.
 
 ### Mode 2: Existing Certificates (Certbot / Manual)
 Set `SHIELD_TLS_CERT` and `SHIELD_TLS_KEY` (or `tls.certPath` / `tls.keyPath`). Web-Shield watches the cert files and hot-reloads them automatically when Certbot renews.
 
 ### Mode 3: Behind Cloudflare Tunnel / Cloud Load Balancer
-Keep `tls.enabled: false` and set `trustProxy` to the exact header your edge sets (e.g., `"cf-connecting-ip"` for Cloudflare or `"x-forwarded-for"` behind an ALB/Nginx), with `trustedProxies` restricted to your proxy's CIDR/IPs. See `docs/DEPLOY.md` for the full Cloudflare Tunnel Docker Compose setup.
+Keep `tls.enabled: false` and set `trustProxy` to the number of proxies in front of Web-Shield (`1` for a single Cloudflare Tunnel, ALB or Nginx) and, for Cloudflare, `trustProxyHeader` to `"cf-connecting-ip"`. The default is `false`: forwarded headers are ignored, so a visitor cannot fake their IP. Only turn it on when Web-Shield is reachable *only* through your proxy. See `docs/DEPLOY.md` for the full Cloudflare Tunnel Docker Compose setup.
 
 ---
 

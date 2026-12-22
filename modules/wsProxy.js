@@ -11,8 +11,10 @@
 // Socket.IO's long-polling transport is plain HTTP and already works through the normal pipeline.
 
 import net from 'node:net';
+import tls from 'node:tls';
 
 const HALF_CLOSE_LINGER_MS = 250;
+const MAX_HANDSHAKE_BYTES = 16_384;
 
 const STATUS_TEXT = {
   400: 'Bad Request',
@@ -187,7 +189,15 @@ export class WebSocketProxy {
   }
 
   _tunnel(req, client, head, ip, upstreamPath, target, route) {
-    const upstream = net.connect({ host: target.host, port: target.port });
+    const secure = target.protocol === 'https';
+    const upstream = secure
+      ? tls.connect({
+          host: target.host,
+          port: target.port,
+          ...(net.isIP(target.host) ? {} : { servername: target.host }),
+          rejectUnauthorized: target.rejectUnauthorized !== false,
+        })
+      : net.connect({ host: target.host, port: target.port });
     const tunnel = { client, upstream };
     this.tunnels.add(tunnel);
     this.perIp.set(ip, (this.perIp.get(ip) ?? 0) + 1);
@@ -241,7 +251,7 @@ export class WebSocketProxy {
     client.on('end', lingerThenFinish);
     upstream.on('end', lingerThenFinish);
 
-    upstream.once('connect', () => {
+    upstream.once(secure ? 'secureConnect' : 'connect', () => {
       this.router?.markHealthy(target);
       // Rebuild the handshake: keep every header (Upgrade/Connection/Sec-WebSocket-* must survive)
       // but replace any client-supplied X-Forwarded-For with the address Web-Shield resolved.
@@ -258,16 +268,33 @@ export class WebSocketProxy {
       }
       lines.push(`X-Forwarded-For: ${ip}`);
       upstream.write(`${lines.join('\r\n')}\r\n\r\n`);
-      if (head && head.length > 0) upstream.write(head);
 
-      upstream.once('data', (first) => {
+      // Nothing more from the client reaches the upstream until it has actually switched protocols.
+      // A backend that ignores `Upgrade` answers like plain HTTP, and piping then would let every
+      // later request on this socket skip the WAF and rate limiter.
+      let buffered = Buffer.alloc(0);
+      const onHandshake = (chunk) => {
+        buffered = Buffer.concat([buffered, chunk]);
+        const end = buffered.indexOf('\r\n\r\n');
+        if (end === -1) {
+          if (buffered.length > MAX_HANDSHAKE_BYTES) finish(502, 'Upstream service unavailable');
+          return;
+        }
+        upstream.removeListener('data', onHandshake);
+        const status = Number(/^HTTP\/1\.[01] (\d{3})/.exec(buffered.toString('latin1', 0, 32))?.[1]);
+        if (status !== 101) {
+          finish(status >= 400 && status < 600 ? status : 502, 'Upstream refused the WebSocket upgrade');
+          return;
+        }
         upstreamResponded = true;
         upstream.setTimeout(this.idleTimeoutMs);
         client.setTimeout(this.idleTimeoutMs);
-        if (!client.destroyed) client.write(first);
+        if (!client.destroyed) client.write(buffered);
+        if (head && head.length > 0) upstream.write(head);
         upstream.pipe(client);
         client.pipe(upstream);
-      });
+      };
+      upstream.on('data', onHandshake);
     });
   }
 

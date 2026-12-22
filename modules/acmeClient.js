@@ -118,6 +118,9 @@ export class AcmeManager {
     checkIntervalMs = 12 * 60 * 60_000,
     rejectUnauthorized = true,
     onCertificateRenewed = null,
+    accountKeyPath = null,
+    pollIntervalMs = 1000,
+    pollTimeoutMs = 120_000,
   } = {}) {
     this.domains = (Array.isArray(domains) ? domains : [domains]).filter(Boolean).map(String);
     this.email = String(email || '');
@@ -131,11 +134,38 @@ export class AcmeManager {
     this.rejectUnauthorized = rejectUnauthorized !== false;
     this.onCertificateRenewed = onCertificateRenewed;
     this.timer = null;
+    this.running = null;
+    this.pollIntervalMs = Math.max(10, Number(pollIntervalMs) || 1000);
+    this.pollTimeoutMs = Math.max(1000, Number(pollTimeoutMs) || 120_000);
 
-    // Ephemeral or loaded ES256 ACME account key
-    const { privateKey, publicKey } = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+    // The account key is kept on disk next to the certificate. A fresh key on every start would
+    // register a new CA account each time, which runs into Let's Encrypt's accounts-per-IP limit.
+    this.accountKeyPath = accountKeyPath
+      ? path.resolve(accountKeyPath)
+      : this.certPath
+        ? path.join(path.dirname(this.certPath), 'acme-account.key')
+        : null;
+    let privateKey = null;
+    try {
+      if (this.accountKeyPath && fs.existsSync(this.accountKeyPath)) {
+        privateKey = crypto.createPrivateKey(fs.readFileSync(this.accountKeyPath));
+      }
+    } catch {
+      privateKey = null;
+    }
+    if (!privateKey) {
+      privateKey = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' }).privateKey;
+      if (this.accountKeyPath) {
+        try {
+          fs.mkdirSync(path.dirname(this.accountKeyPath), { recursive: true });
+          fs.writeFileSync(this.accountKeyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }), { mode: 0o600 });
+        } catch {
+          // read-only location: fall back to an in-memory account key
+        }
+      }
+    }
     this.accountKey = privateKey;
-    const jwk = publicKey.export({ format: 'jwk' });
+    const jwk = crypto.createPublicKey(privateKey).export({ format: 'jwk' });
     this.jwk = { crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y };
     this.thumbprint = base64url(
       crypto
@@ -160,7 +190,26 @@ export class AcmeManager {
     }
   }
 
-  async _signedPost(url, payload, { useJwk = false } = {}) {
+  async _signedPost(url, payload, opts = {}) {
+    let res;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      res = await this._signedPostOnce(url, payload, opts);
+      if (res.status !== 400 || res.json?.type !== 'urn:ietf:params:acme:error:badNonce') break;
+    }
+    return res;
+  }
+
+  async _poll(url, done) {
+    const deadline = Date.now() + this.pollTimeoutMs;
+    for (;;) {
+      const res = await this._signedPost(url, null);
+      if (res.json && done(res.json)) return res;
+      if (Date.now() > deadline) throw new Error(`ACME timed out waiting on ${url}`);
+      await new Promise((r) => setTimeout(r, this.pollIntervalMs));
+    }
+  }
+
+  async _signedPostOnce(url, payload, { useJwk = false } = {}) {
     if (!this.nonce && this.directory?.newNonce) {
       const r = await httpJsonRequest(this.directory.newNonce, {
         method: 'HEAD',
@@ -197,7 +246,17 @@ export class AcmeManager {
     return res;
   }
 
-  async issueOrRenew({ force = false } = {}) {
+  // One issuance at a time: the timer, startup and manual calls must not race on the challenge dir.
+  issueOrRenew(opts = {}) {
+    if (!this.running) {
+      this.running = this._issueOrRenew(opts).finally(() => {
+        this.running = null;
+      });
+    }
+    return this.running;
+  }
+
+  async _issueOrRenew({ force = false } = {}) {
     if (!force && !this.needsRenewal()) return { renewed: false };
     if (this.domains.length === 0) throw new Error('ACME requires at least one domain');
     if (!this.acmeWebroot) throw new Error('ACME HTTP-01 requires acmeWebroot');
@@ -244,19 +303,16 @@ export class AcmeManager {
         const httpChallenge = (authzRes.json?.challenges || []).find((c) => c.type === 'http-01');
         if (!httpChallenge) throw new Error('ACME server did not offer http-01 challenge');
 
+        // The token comes from the CA; never let it choose a path.
+        if (!/^[A-Za-z0-9_-]{1,256}$/.test(String(httpChallenge.token))) throw new Error('ACME server sent an invalid challenge token');
         const tokenFile = path.join(challengeDir, httpChallenge.token);
         fs.writeFileSync(tokenFile, `${httpChallenge.token}.${this.thumbprint}`, 'utf8');
         writtenFiles.push(tokenFile);
 
         await this._signedPost(httpChallenge.url, {});
 
-        // Poll authorization until valid
-        for (let i = 0; i < 15; i++) {
-          const check = await this._signedPost(authzUrl, null);
-          if (check.json?.status === 'valid') break;
-          if (check.json?.status === 'invalid') throw new Error('ACME HTTP-01 challenge failed validation');
-          await new Promise((r) => setTimeout(r, 150));
-        }
+        const done = await this._poll(authzUrl, (j) => j.status === 'valid' || j.status === 'invalid');
+        if (done.json.status !== 'valid') throw new Error('ACME HTTP-01 challenge failed validation');
       }
     } finally {
       for (const f of writtenFiles) {
@@ -277,11 +333,9 @@ export class AcmeManager {
     }
     order = finRes.json || order;
 
-    for (let i = 0; i < 15 && !order.certificate && orderUrl; i++) {
-      const poll = await this._signedPost(orderUrl, null);
-      if (poll.json) order = poll.json;
-      if (order.certificate) break;
-      await new Promise((r) => setTimeout(r, 150));
+    if (!order.certificate && orderUrl) {
+      const polled = await this._poll(orderUrl, (j) => Boolean(j.certificate) || j.status === 'invalid');
+      order = polled.json;
     }
 
     if (!order.certificate) throw new Error('ACME order did not yield a certificate URL');
@@ -298,8 +352,14 @@ export class AcmeManager {
     if (this.certPath && this.keyPath) {
       fs.mkdirSync(path.dirname(this.certPath), { recursive: true });
       fs.mkdirSync(path.dirname(this.keyPath), { recursive: true });
-      fs.writeFileSync(this.keyPath, keyPem, { mode: 0o600 });
-      fs.writeFileSync(this.certPath, certPem, { mode: 0o644 });
+      // Write both next to their targets first, then rename, so a crash cannot leave a new key
+      // beside an old certificate.
+      const tmpKey = `${this.keyPath}.${process.pid}.tmp`;
+      const tmpCert = `${this.certPath}.${process.pid}.tmp`;
+      fs.writeFileSync(tmpKey, keyPem, { mode: 0o600 });
+      fs.writeFileSync(tmpCert, certPem, { mode: 0o644 });
+      fs.renameSync(tmpKey, this.keyPath);
+      fs.renameSync(tmpCert, this.certPath);
     }
 
     if (typeof this.onCertificateRenewed === 'function') {
@@ -311,6 +371,11 @@ export class AcmeManager {
 
   start() {
     if (this.timer) return;
+    // Issue right away when there is no usable certificate; waiting a full interval would leave a
+    // fresh install without HTTPS for 12 hours.
+    if (this.needsRenewal()) {
+      this.issueOrRenew().catch((err) => console.error('[web-shield] ACME issuance failed:', err.message));
+    }
     this.timer = setInterval(() => {
       this.issueOrRenew().catch((err) => console.error('[web-shield] ACME renewal failed:', err.message));
     }, this.checkIntervalMs);

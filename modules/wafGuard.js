@@ -9,14 +9,16 @@ import { routeMatches } from './routeMatch.js';
 
 const PROBE_PATTERNS = [
   // Catches both `UNION SELECT` and MySQL comment-obfuscated `UNION/**/ALL/**/SELECT`
-  { name: 'sqli_union_select', category: 'sqli', regex: /\bunion(?:\s|\/\*[\s\S]*?\*\/)+(?:all(?:\s|\/\*[\s\S]*?\*\/)+)?select\b/i },
-  { name: 'sqli_tautology', category: 'sqli', regex: /(?:'|")\s*(?:or|and)\s+(?:'?\d+'?\s*=\s*'?\d+'?|true)\s*(?:--|#|\/\*)/i },
-  { name: 'sqli_timing', category: 'sqli', regex: /\b(?:sleep|benchmark)\s*\(\s*\d+/i },
+  { name: 'sqli_union_select', category: 'sqli', regex: /\bunion\s+(?:all\s+)?select\b/i },
+  { name: 'sqli_tautology', category: 'sqli', regex: /['"]\s*(?:or|and)\s+['"]?\w+['"]?\s*(?:=|<|>|\blike\b)\s*['"]?\w+|['"]\s*(?:or|and)\s+true\b/i },
+  // A quote followed straight by a comment marker is how the rest of the query gets cut off.
+  { name: 'sqli_comment_terminator', category: 'sqli', regex: /['"]\s*(?:--|#|;\s*--)|;\s*(?:drop|select|insert|update|delete)\s/i },
+  { name: 'sqli_timing', category: 'sqli', regex: /\b(?:sleep|benchmark|pg_sleep)\s*\(\s*\d+|\bwaitfor\s+delay\b/i },
   { name: 'sqli_schema_enum', category: 'sqli', regex: /\binformation_schema\b|\bload_file\s*\(|\binto\s+(?:out|dump)file\b/i },
-  { name: 'xss_probe', category: 'xss', regex: /<\s*script\b|javascript\s*:|\bon(?:error|load|mouseover|focus)\s*=/i },
+  { name: 'xss_probe', category: 'xss', regex: /<\s*script\b|javascript\s*:|\bon(?:error|load|mouseover|mouseenter|focus|blur|click|toggle|input|change|submit|start|animationstart|pointerover|begin)\s*=/i },
   { name: 'cmd_injection', category: 'cmdi', regex: /(?:;|\||&&)\s*(?:cat|ls|id|whoami|wget|curl|nc|bash|sh)\s+(?:\/etc\/|-[a-z]|http)/i },
   { name: 'log4shell_probe', category: 'log4shell', regex: /\$\{(?:jndi|lower|upper|env):[^}]{1,200}\}/i },
-  { name: 'path_traversal', category: 'traversal', regex: /(?:^|[\\/])\.\.(?:[\\/]|$)|\/etc\/passwd\b/i },
+  { name: 'path_traversal', category: 'traversal', regex: /(?:^|[\\/=\s\"'&;,])\.\.(?:[\\/]|$)|\/etc\/passwd\b/i },
   { name: 'scanner_probe', category: 'scanner', regex: /^\/(?:\.env|\.git\/|wp-login\.php|wp-admin|phpmyadmin|xmlrpc\.php)/i },
 ];
 
@@ -24,7 +26,43 @@ const INSPECTED_HEADER_NAMES = ['user-agent', 'referer', 'x-forwarded-host', 'co
 
 const DEFAULT_MAX_TRACKED = 50_000;
 const DEFAULT_STRIKE_WINDOW_MS = 3_600_000;
-const DEFAULT_MAX_INSPECT_BYTES = 131_072; // 128 KB slice cap so large bodies never stall the event loop
+// Replaces /* ... */ comments with a space. Linear time, unlike matching them inside a rule regex.
+function stripSqlComments(text) {
+  let out = '';
+  let from = 0;
+  for (;;) {
+    const open = text.indexOf('/*', from);
+    const close = open === -1 ? -1 : text.indexOf('*/', open + 2);
+    if (close === -1) return out + text.slice(from);
+    out += `${text.slice(from, open)} `;
+    from = close + 2;
+  }
+}
+
+// Every key and string a JSON parser would hand the backend, with \uXXXX escapes resolved.
+function jsonStrings(text) {
+  const trimmed = text.replace(/^\uFEFF/, '').trimStart();
+  if (!/^[[{"]/.test(trimmed)) return '';
+  let root;
+  try {
+    root = JSON.parse(trimmed);
+  } catch {
+    return '';
+  }
+  const found = [];
+  const stack = [root];
+  while (stack.length) {
+    const value = stack.pop();
+    if (typeof value === 'string') found.push(value);
+    else if (value && typeof value === 'object') {
+      for (const [key, child] of Object.entries(value)) {
+        found.push(key);
+        stack.push(child);
+      }
+    }
+  }
+  return found.join('\n');
+}
 
 export class WAFGuard {
   constructor({
@@ -33,7 +71,6 @@ export class WAFGuard {
     strikesBeforeBan = 3,
     maxTracked = DEFAULT_MAX_TRACKED,
     strikeWindowMs = DEFAULT_STRIKE_WINDOW_MS,
-    maxInspectBytes = DEFAULT_MAX_INSPECT_BYTES,
     inspectHeaders = true,
     routeOverrides = [],
   } = {}) {
@@ -42,7 +79,6 @@ export class WAFGuard {
     this.strikesBeforeBan = Math.max(1, Number(strikesBeforeBan) || 3);
     this.maxTracked = Math.max(100, Number(maxTracked) || DEFAULT_MAX_TRACKED);
     this.strikeWindowMs = Math.max(1000, Number(strikeWindowMs) || DEFAULT_STRIKE_WINDOW_MS);
-    this.maxInspectBytes = Math.max(1024, Number(maxInspectBytes) || DEFAULT_MAX_INSPECT_BYTES);
     this.inspectHeaders = inspectHeaders !== false;
     this.routeOverrides = this._normalizeOverrides(routeOverrides);
     this.strikes = new Map(); // ip -> { count, lastSeen }
@@ -65,13 +101,12 @@ export class WAFGuard {
       }));
   }
 
-  configure({ enabled, mode, strikesBeforeBan, maxInspectBytes, inspectHeaders, routeOverrides } = {}) {
+  configure({ enabled, mode, strikesBeforeBan, inspectHeaders, routeOverrides } = {}) {
     if (enabled !== undefined) this.enabled = Boolean(enabled);
     if (mode !== undefined && ['block', 'audit', 'off'].includes(String(mode).toLowerCase())) {
       this.mode = String(mode).toLowerCase();
     }
     if (strikesBeforeBan !== undefined) this.strikesBeforeBan = Math.max(1, Number(strikesBeforeBan) || 3);
-    if (maxInspectBytes !== undefined) this.maxInspectBytes = Math.max(1024, Number(maxInspectBytes) || DEFAULT_MAX_INSPECT_BYTES);
     if (inspectHeaders !== undefined) this.inspectHeaders = Boolean(inspectHeaders);
     if (routeOverrides !== undefined) this.routeOverrides = this._normalizeOverrides(routeOverrides);
   }
@@ -130,13 +165,11 @@ export class WAFGuard {
       ? [rawQuery, this.safeDecode(rawQuery, true)]
       : [];
 
-    const slicedBody =
-      bodyText && bodyText.length > this.maxInspectBytes
-        ? bodyText.slice(0, this.maxInspectBytes)
-        : bodyText;
-
-    const bodyCandidates = slicedBody
-      ? [slicedBody, this.safeDecode(slicedBody, true)]
+    // The whole body is scanned: a cap here would let padding push a payload out of view.
+    // `maxBodyBytes` is what bounds the work.
+    const decodedJson = bodyText ? jsonStrings(bodyText) : '';
+    const bodyCandidates = bodyText
+      ? [bodyText, this.safeDecode(bodyText, true), ...(decodedJson ? [decodedJson] : [])]
       : [];
 
     const headerCandidates = [];
@@ -162,6 +195,12 @@ export class WAFGuard {
       }
       return this.recordStrike(ip, rule.name);
     };
+
+    for (const list of [pathCandidates, queryCandidates, bodyCandidates, headerCandidates]) {
+      for (const candidate of [...list]) {
+        if (candidate.includes('/*')) list.push(stripSqlComments(candidate));
+      }
+    }
 
     for (const rule of PROBE_PATTERNS) {
       if (disableRules && (disableRules.has(rule.name) || disableRules.has(rule.category))) {

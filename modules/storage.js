@@ -209,7 +209,10 @@ export class PostgresStorage {
   }
 
   async ensureSchema() {
+    // One query string runs as one transaction, so the lock serialises replicas booting together
+    // (concurrent CREATE TABLE IF NOT EXISTS can still fail in PostgreSQL).
     await this.pool.query(`
+      SELECT pg_advisory_xact_lock(hashtext('web-shield:schema'));
       CREATE TABLE IF NOT EXISTS blocked_ips (
         ip          VARCHAR(45) PRIMARY KEY,
         reason      VARCHAR(100) NOT NULL,
